@@ -258,6 +258,15 @@ Medições e alternativas descartadas:
   medido; (2) a rede de segurança do `cancel_echo` compara **RMS global** e por
   isso não pega o caso em que o filtro soma energia (ERLE ≤ 0 em 2 de 13
   gravações, ambas com salto de alinhamento).
+  **Desde 16/11/2026 (#21, E4b) há uma segunda rede, por quadro** (`aec_guarda.sem_piora`,
+  chamada logo antes do `istft`): o quadro da STFT cuja saída, já com a pós-supressão,
+  tem mais energia que a entrada volta a ser o do mic. Não é por bloco de 2 s, como o
+  roadmap desenhou: o mínimo quadrado tem `h = 0` como candidato, então o bloco inteiro
+  nunca piora e a régua por bloco não dispara. Em sinal sintético
+  (`tools/test_aec_guarda.py`): acoplamento de −36 dB vai de ERLE −15,5 a −7,3 dB (a
+  50 ms ou mais da voz, de −14,8 a 0,0), casos sãos sem regressão, dano igual. **Em
+  gravação real ainda não medido** (`tools/medir_aec.py` no arquivo de 21/08 15:00 e
+  `tools/varrer_aec.py` nos 13 da § 8.5). A rede global de 1,05 continua.
 
 ## Biblioteca de gravações e resumo IA (12/08/2026)
 
@@ -282,6 +291,13 @@ Medições e alternativas descartadas:
   fonte canônica da transcrição do par; o `.txt` do original sobrevive, só deixa de
   ser o mostrado. Regra completa em
   [roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md](../roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md) § 6.6.
+  **No app novo desde 16/11/2026 (#21, E3b)**, no motor (`library.par_alinhado`): a linha
+  do original traz `alinhado`, o `txt` e a busca vêm do texto do alinhado (se ele ainda
+  não tem texto, do próprio), o resumo lê esse texto e o `transcribe.file` do original
+  transcreve o alinhado e grava `x_alinhado.txt` (`fonte` na resposta). Os dois seguem na
+  lista. O Tk de reserva não mudou (o `reco.py` não cresce); a marca visual na linha
+  ficou para depois. Sem o E1 (o `alinhar_gravacao.py --aplicar` recusar quando não dá
+  para alinhar), um `_alinhado.mp3` ruim vira a fonte sozinho (§ 6.6, "o que reverteria").
 - **✦ Resumo IA**: roda `claude -p --model sonnet` (CLI do Claude Code do
   usuário, via `shutil.which`) com a transcrição no stdin e salva
   `<gravação>.resumo.md`; se já existe, abre (refazer = excluir o .md). Sem

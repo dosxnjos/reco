@@ -5,7 +5,8 @@ contrato. Este arquivo só tem as flags e o despacho; as checagens moram em `too
 
 Uso (Git Bash, na raiz do repo):
     python tools/test_engine_protocol.py                    # padrão: protocolo, ready, ocioso, checagem do
-                                                            # modelo, config, dispositivos, biblioteca, extras
+                                                            # modelo, config, dispositivos, biblioteca,
+                                                            # par x/x_alinhado (#21), extras
     python tools/test_engine_protocol.py --exe engine/dist/reco-engine/reco-engine.exe   # idem, congelado
     python tools/test_engine_protocol.py --conferir-doc     # COMMANDS × tabela do PROTOCOL.md
     python tools/test_engine_protocol.py --transcrever <mp3 do Reco com fala>   # GPU, minutos
@@ -57,6 +58,7 @@ def _padrao(a, guard: RealConfigGuard) -> None:
     engine_checks_modelo.run_ao_vivo_solta_no_fim()
     engine_checks_config.run(guard, a.exe)
     engine_checks_lib.run_library(a.exe, a.lixeira)
+    engine_checks_lib.run_par_alinhado(a.exe)
     engine_checks_lib.run_extras(a.exe)
 
 

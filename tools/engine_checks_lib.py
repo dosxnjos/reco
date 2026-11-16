@@ -97,6 +97,81 @@ def run_library(exe: str | None = None, lixeira: bool = False) -> None:
           f"duas convenções, delete fora da pasta recusado{extra}")
 
 
+# ------------------------------------------------------------------ par x / x_alinhado (#21 E3b)
+def _fixtures_par(pasta: Path) -> dict:
+    """O caso de 21/08 16:52 (`x.txt` contaminado + `x_alinhado.mp3.txt` limpo), um par cujo alinhado ainda
+    não tem texto, e um original sem par."""
+    n = {"x": pasta / "gravacao_reco_2026-03-01_10-00-00.mp3", "y": pasta / "gravacao_reco_2026-03-02_10-00-00.mp3",
+         "z": pasta / "gravacao_reco_2026-03-03_10-00-00.mp3"}
+    n["xa"], n["ya"] = (p.with_name(p.stem + "_alinhado.mp3") for p in (n["x"], n["y"]))
+    for i, k in enumerate(("x", "xa", "y", "ya", "z")):
+        mp3_1s(n[k], 300.0 + 50 * i)
+        os.utime(n[k], (1_700_100_000 + i * 60, 1_700_100_000 + i * 60))
+    n["x"].with_suffix(".txt").write_text("Eu: pitanga desalinhada.\n", encoding="utf-8")
+    Path(str(n["xa"]) + ".txt").write_text("Eu: graviola alinhada.\n", encoding="utf-8")
+    n["y"].with_suffix(".txt").write_text("Eu: caju do original.\n", encoding="utf-8")
+    n["z"].with_suffix(".txt").write_text("Eu: acerola sem par.\n", encoding="utf-8")
+    return n
+
+
+def _par_checks(eng: Engine, n: dict) -> None:
+    por = {i["name"]: i for i in eng.ok("library.list")["items"]}
+    check(set(por) == {p.name for p in n.values()}, f"o alinhado sumiu da lista (ou sobrou item): {sorted(por)}")
+    check(por[n["x"].name].get("alinhado") == str(n["xa"]), f"x sem o par: {por[n['x'].name]}")
+    check(por[n["x"].name]["txt"] == str(n["xa"]) + ".txt", f"x não lê o texto do alinhado: {por[n['x'].name]['txt']}")
+    check(por[n["xa"].name].get("alinhado") is None and por[n["xa"].name]["txt"] == str(n["xa"]) + ".txt",
+          f"x_alinhado: {por[n['xa'].name]}")
+    check(por[n["y"].name].get("alinhado") == str(n["ya"]) and por[n["y"].name]["txt"] == str(n["y"].with_suffix(".txt")),
+          f"par sem texto no alinhado não caiu no texto do original: {por[n['y'].name]}")
+    check(por[n["z"].name].get("alinhado") is None and por[n["z"].name]["txt"] == str(n["z"].with_suffix(".txt")),
+          f"sem par mudou: {por[n['z'].name]}")
+
+    def nomes_de(q):
+        return sorted(i["name"] for i in eng.ok("library.search", {"q": q})["items"])
+    check(nomes_de("graviola") == sorted([n["x"].name, n["xa"].name]), f"busca no texto do alinhado: {nomes_de('graviola')}")
+    check(nomes_de("pitanga") == [], f"o texto desalinhado ainda aparece na busca: {nomes_de('pitanga')}")
+    check(nomes_de("caju") == [n["y"].name] and nomes_de("acerola") == [n["z"].name], "busca sem texto no alinhado")
+    check(n["x"].with_suffix(".txt").exists(), "o .txt do original sumiu (a regra é não apagar texto)")
+
+
+def _transcribe_par_checks(n: dict) -> None:
+    """`transcribe.file` no original com par transcreve o alinhado (no processo, com Whisper falso)."""
+    sys.path.insert(0, str(RAIZ / "engine"))
+    from reco_engine import transcribe  # noqa: PLC0415
+    vistos: list = []
+    original, transcribe.run_transcription = transcribe.run_transcription, (
+        lambda core, rid, path, on_claimed=None: vistos.append(path) or f"Eu: texto de {path.stem}.")
+    try:
+        antes = n["x"].with_suffix(".txt").read_bytes()
+        r = transcribe.cmd_file(None, 1, {"path": str(n["x"])})
+        check(vistos[-1] == n["xa"] and r["fonte"] == str(n["xa"]), f"transcreveu {vistos[-1]}, fonte {r.get('fonte')}")
+        check(r["txt"] == str(n["xa"].with_suffix(".txt")) and n["xa"].with_suffix(".txt").is_file(), f"txt: {r}")
+        check(n["x"].with_suffix(".txt").read_bytes() == antes, "o x.txt do original foi regravado")
+        r = transcribe.cmd_file(None, 2, {"path": str(n["xa"])})
+        check(vistos[-1] == n["xa"] and r["fonte"] == str(n["xa"]), f"alinhado direto: {r}")
+        r = transcribe.cmd_file(None, 3, {"path": str(n["z"])})
+        check(vistos[-1] == n["z"] and r["txt"] == str(n["z"].with_suffix(".txt")), f"sem par: {r}")
+    finally:
+        transcribe.run_transcription = original
+
+
+def run_par_alinhado(exe: str | None = None) -> None:
+    home = make_home({"_migracao": 2})
+    n = _fixtures_par(home / "Documents" / "Reco")
+    eng = Engine(home, exe)
+    try:
+        eng.wait_ready(60)
+        _par_checks(eng, n)
+        check(eng.shutdown(10) == 0, "exit != 0")
+        eng.assert_clean_stdout()
+    finally:
+        eng.kill()
+    _transcribe_par_checks(n)
+    shutil.rmtree(home, ignore_errors=True)
+    print("OK par alinhado (#21 E3b): o original lê, busca e transcreve pelo x_alinhado, os dois seguem na "
+          "lista, o x.txt desalinhado fica no disco e sai da busca, sem par nada muda")
+
+
 # ------------------------------------------------------------------ extras
 def _wav_tom(path: Path) -> None:
     import av

@@ -563,6 +563,13 @@ Saiu da própria execução de 21/08, não do desenho. Independente de A–D.
   ⚠️ Tk não se automatiza aqui (é a mesma razão da pendência 4 do hub do projeto):
   a parte automatizável é `_txt_de` + a resolução do par, que E3a já cobre por
   teste; o resto é conferência visual do Gabriel, declarada.
+  **16/11/2026 (#21, `roadmap/2026-11-16-issues-17-21-22-34.md` passo 4): feito no
+  app novo, no motor** (`engine/reco_engine/library.py` `par_alinhado`; o E3a já
+  estava lá, `txt_for`). A convenção do par é a que o `alinhar_gravacao.py` escreve
+  (`stem + "_alinhado.mp3"`, sempre `.mp3`). O alinhado ainda sem texto cai no texto
+  do original. Prova: `tools/engine_checks_lib.run_par_alinhado` (na rodada padrão do
+  `test_engine_protocol.py`). Fora: o Tk de reserva (o `reco.py` não cresce) e a marca
+  visual na linha do original (tela; o status já mostra `x_alinhado.txt`).
 - [ ] **E4a. Confirmar por medição que o guard atual nunca dispara.** ⚠️ **O
   guard de E4 JÁ EXISTE** (`reco.py:1068-1073`, "Safety net") e o md mandava
   criá-lo — o furo está em § 4.10. A evidência de que ele não pega já está na mão
@@ -573,6 +580,9 @@ Saiu da própria execução de 21/08, não do desenho. Independente de A–D.
   *Prova:* script somente-leitura sobre as 6 janelas de 15:00 imprimindo
   `disparou=False` em todas, mais a razão `r_out/r_in` global de cada uma (a
   expectativa: todas abaixo de 1,05, o que explica o silêncio do guard).
+  **16/11/2026 (#21): só o análogo sintético** (`tools/test_aec_guarda.py`,
+  acoplamento −36 dB: `disparou=False`, `r_out/r_in=0,938`, ERLE −15,5 dB). As 6
+  janelas reais de 15:00 ficam com o Gabriel (pedem ler `Documents/Reco`).
 - [ ] **E4b. Mover o critério do guard de global para POR BLOCO.** O defeito do
   guard de hoje não é existir, é a **régua**: ele compara o RMS da chamada
   inteira, enquanto o dano é local (os blocos em que só o eco toca). Voz do
@@ -607,6 +617,21 @@ Saiu da própria execução de 21/08, não do desenho. Independente de A–D.
   ⚠️ **Passar a lista explícita, nunca `--acervo 13`**: essa flag pega os 13
   **maiores por tamanho** da pasta, então uma gravação nova troca a amostra e a
   comparação deixa de ser antes×depois (é o mesmo defeito de § 4.5).
+  **`correção:` 16/11/2026 (#21) — a régua por bloco acima nunca dispara.** O filtro
+  do bloco minimiza `|Mb − Xb h|² + lam|h|²` e `h = 0` é candidato, então o resíduo
+  do bloco nunca passa a entrada (em sinal sintético o maior valor foi 1 + 3e-8). O
+  dano mora dentro do bloco. **O que entrou:** régua por **quadro** da STFT sobre a
+  saída **depois** da pós-supressão (`aec_guarda.sem_piora`, chamada no `istft`; o
+  `reco.py` fica com 5181 linhas): quadro mais forte que a entrada volta a ser o do
+  mic. Sobre o resíduo linear custava 0,5 a 1,2 dB nos casos sãos e foi descartado;
+  por bin mexia ~1-2 dB nos sãos (para melhor no sintético) e ficou de fora por não
+  ter como provar em áudio real hoje. Confiança média; reverteria: o `medir_aec.py`
+  em 15:00 não subir ou o `varrer_aec.py` mostrar `dano_pior` > 2,0 dB. Prova
+  sintética (`tools/test_aec_guarda.py`): −36 dB vai de −15,5 a −7,3 dB (a 50 ms ou
+  mais da voz, −14,8 a 0,0; o resto é vazamento da janela de 64 ms nas bordas),
+  retalhos de ~3 s de −16,8 a −7,6, casos sãos sem regressão. **Melhorou, não
+  resolveu** o "ERLE ≥ 0 em toda janela" no sintético. As duas provas reais acima
+  ficam com o Gabriel.
 
 **Ordem decidida (§ 6.1):** 0 → A1+A1b → B1+B3 → C1+C2 → B2 → D → E. A Fase E é
 independente e pode entrar em qualquer ponto; E1/E1b são as mais urgentes dela,
