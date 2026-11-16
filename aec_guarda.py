@@ -4,10 +4,12 @@ Fora do `reco.py` porque ele não cresce (trava `tools/tamanho.json`); o `cancel
 pela `sem_piora` logo antes do `istft`, depois da pós-supressão.
 
 O defeito (E4a, legado-024): a rede de hoje compara o RMS da chamada inteira (`r_out > r_in *
-1,05`) e o dano é local. Quando o mic quase não ouve a caixa (acoplamento baixo) ou a referência
-está no lugar errado (salto de alinhamento), o filtro de mínimos quadrados usa a referência para
-explicar a voz do usuário e, onde só o interlocutor fala, SOMA o eco estimado a um mic quase mudo.
-A voz e o silêncio diluem esse aumento e a razão global fica abaixo de 1,05.
+1,05`) e o dano é local. Quando o mic quase não ouve a caixa (acoplamento baixo), o filtro de
+mínimos quadrados usa a referência para explicar a voz do usuário e, onde só o interlocutor fala,
+SOMA o eco estimado a um mic quase mudo. A voz e o silêncio diluem esse aumento e a razão global
+fica abaixo de 1,05. No sintético o ERLE negativo saiu só com acoplamento baixo; um salto de
+300 ms com acoplamento de −12 dB deu ERLE positivo. No acervo os 2 casos de ERLE ≤ 0 têm salto
+(§ 8.5 do roadmap do salto): se o salto também produz esse dano, só a medição real vai dizer.
 
 Por que por QUADRO e não por bloco de 2 s, como o roadmap de 30/08 desenhou: o filtro do bloco é o
 mínimo de `|Mb - Xb h|^2 + lam |h|^2`, e `h = 0` é candidato, então o resíduo do bloco inteiro nunca

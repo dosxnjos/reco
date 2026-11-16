@@ -19,9 +19,13 @@ código como está.
    como as `partes` de `_transcribe_channel`): ERLE com régua >= sem régua + 6 dB (+3 dB nos retalhos), dano
    com régua <= sem régua + 0,5 dB. Medido a 50 ms ou mais da voz (a janela da STFT tem 64 ms), o ERLE com
    régua fica >= -0,5 dB (o quadro volta a ser o mic) e o sem régua < -10 dB; o ERLE negativo que sobra na
-   máscara inteira é vazamento da janela nas bordas da voz.
+   máscara inteira é vazamento da janela nas bordas da voz. (Este critério de 50 ms entrou DEPOIS de ver o
+   -7,3 dB da máscara inteira, para testar essa hipótese; não é régua fixada antes.)
 4. Cenários sãos (acoplamento -12 dB alinhado, salto de 300 ms, fala dupla pesada), contíguo e em retalhos: ERLE
    com régua >= sem régua - 0,5 dB e dano com régua <= sem régua + 0,5 dB (não regride).
+   Fala dupla (voz e eco juntos, o único lugar em que devolver o quadro do mic pode custar, porque põe o eco
+   de volta debaixo da voz), nos quatro cenários: voz sobre o resto da saída com régua >= sem régua - 0,5 dB;
+   imprime a fração de quadros devolvidos ao mic.
 5. Referência muda: saída com régua idêntica à sem régua.
 6. `sem_piora`: sem quadro pior devolve o próprio objeto; zera só os quadros piores; não altera a entrada.
 
@@ -81,7 +85,15 @@ def cenario(semente: int, acopl_db: float, salto_ms: float = 0.0, p_ref: float =
     mic = voz + 10 ** (acopl_db / 20) * eco + 1e-4 * rng.standard_normal(n)
     so_eco = (g_eco > 0) & (g_voz == 0)
     so_voz = (g_voz > 0) & (g_eco == 0) & (g_ref == 0)
-    return {"mic": mic.astype(np.float32), "ref": ref.astype(np.float32), "so_eco": so_eco, "so_voz": so_voz}
+    return {"mic": mic.astype(np.float32), "ref": ref.astype(np.float32), "so_eco": so_eco, "so_voz": so_voz,
+            "voz": voz, "dupla": (g_voz > 0) & (g_eco > 0)}
+
+
+def voz_na_dupla(c: dict, out: np.ndarray) -> float:
+    """Na fala dupla (voz e eco juntos), a voz sobre tudo o que não é voz na saída, em dB (maior = melhor).
+    É o único lugar em que devolver o quadro do mic pode custar: põe o eco de volta debaixo da voz."""
+    v, o = c["voz"][c["dupla"]], out[c["dupla"]].astype(np.float64)
+    return float(10 * np.log10(np.sum(v ** 2) / (np.sum((o - v) ** 2) + 1e-20)))
 
 
 def _db(a: np.ndarray, b: np.ndarray) -> float:
@@ -93,10 +105,22 @@ def par(c: dict, out: np.ndarray) -> tuple[float, float]:
     return _db(c["mic"][c["so_eco"]], out[c["so_eco"]]), abs(_db(c["mic"][c["so_voz"]], out[c["so_voz"]]))
 
 
+TROCA = {"quadros": 0, "trocados": 0}           # quadros que a régua devolveu ao mic (só informa)
+
+
+def _contando(original):
+    def sem_piora(M, E):
+        F = original(M, E)
+        TROCA["quadros"] += E.shape[1]
+        TROCA["trocados"] += int(np.sum(np.any(F != E, axis=0)))
+        return F
+    return sem_piora
+
+
 def aec(mic: np.ndarray, ref: np.ndarray, com_regua: bool) -> np.ndarray:
     original = getattr(reco, "sem_piora", None)
-    if not com_regua and original is not None:
-        reco.sem_piora = lambda M, E: E
+    if original is not None:
+        reco.sem_piora = _contando(original) if com_regua else (lambda M, E: E)
     try:
         return reco.cancel_echo(mic, ref)
     finally:
@@ -194,6 +218,13 @@ def teste_cenarios() -> None:
         s, k = par_retalhos(rr, False), par_retalhos(rr, True)
         _linha("  em retalhos de ~3 s", s, k)
         check(k[0] >= s[0] - 0.5 and k[1] <= s[1] + 0.5, f"{nome} em retalhos: {s} -> {k}")
+    # 4b. fala dupla (voz e eco juntos), o único lugar em que devolver o quadro do mic pode custar
+    for nome, c in {"acoplamento baixo (-36 dB)": baixo, **saos}.items():
+        TROCA.update(quadros=0, trocados=0)
+        s, k = voz_na_dupla(c, aec(c["mic"], c["ref"], False)), voz_na_dupla(c, aec(c["mic"], c["ref"], True))
+        fr = TROCA["trocados"] / max(1, TROCA["quadros"])
+        print(f"fala dupla, {nome:<28} voz/resto sem régua {s:+6.1f} dB | com régua {k:+6.1f} dB | quadros devolvidos ao mic {fr:5.1%}")
+        check(k >= s - 0.5, f"fala dupla, {nome}: voz/resto {s:+.1f} -> {k:+.1f} dB")
     # 5. referência muda: nada muda
     mudo = cenario(14, -12.0, mudo=True)
     a, b = aec(mudo["mic"], mudo["ref"], False), aec(mudo["mic"], mudo["ref"], True)
