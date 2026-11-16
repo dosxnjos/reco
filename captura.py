@@ -22,7 +22,8 @@ buffer vazio: ali o `soundcard` espera ~40 ms e fabrica zeros pelo relógio (leg
 
 Roadmap: `roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md` (Fase A) e
 `roadmap/2026-11-16-issues-17-21-22-34.md` (passo 3). Prova: `tools/test_captura.py` (sem
-hardware) e `tools/test_gravacao_sob_carga.py` (grava de verdade).
+hardware, WASAPI falso). Em hardware (`tools/test_gravacao_sob_carga.py`) a prova ficou
+incompleta e com o critério da carga parada reprovado: ver o passo 3 daquele roadmap.
 """
 import time
 

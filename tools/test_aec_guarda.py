@@ -27,10 +27,11 @@ código como está.
    de volta debaixo da voz), nos quatro cenários: o eco que volta (`eco_na_dupla`, dB do eco de entrada) com
    régua <= max(sem régua + 0,5 dB, -30 dB); imprime voz/resto e a fração de quadros devolvidos ao mic.
    Correção de 16/11 (revisão): a régua antiga (voz/resto com régua >= sem - 0,5 dB) não discriminava: com o
-   AEC desligado o voz/resto fica igual ou melhor e passava. O piso de -30 dB foi posto DEPOIS de ver os
-   números (fala dupla pesada: -41,2 sem régua, -34,9 com), ancorado na projeção ao acaso do estimador
-   (eco de outra semente: -31,4 a -43,0 dB); entre sementes a diferença com/sem na fala dupla pesada varia
-   de -13,3 a +13,8 dB, ou seja, nesse nível é ruído da medida, não custo provado nem ausência de custo.
+   AEC desligado o voz/resto fica igual ou melhor e passava. A tolerância de -30 dB foi posta DEPOIS de ver os
+   números (fala dupla pesada: -41,2 sem régua, -34,9 com), perto da projeção ao acaso do estimador (eco de
+   outra semente: -31,4 a -43,0 dB; na fala dupla pesada, -43,0, ou seja, o -34,9 está ~8 dB acima dele).
+   Entre sementes a diferença com-sem na fala dupla pesada troca de sinal (-13,3 a +13,8 dB), sempre a -25 dB
+   ou menos: nesse nível o teste não prova custo nem ausência de custo.
    4c. Controle negativo dentro do teste: o mutante "AEC desligado" (régua devolve sempre o mic) reprova a
    checagem 4b nos três cenários sãos (dá ~0 dB). No acoplamento baixo ela não discrimina por natureza (o
    AEC sem régua só tira -0,7 dB de eco).
@@ -120,13 +121,18 @@ def eco_na_dupla(c: dict, out: np.ndarray) -> float:
 
 def eco_ok(sem: float, com: float) -> bool:
     """Com a régua, o eco que volta na fala dupla não sobe mais de 0,5 dB (a tolerância das outras
-    checagens), salvo abaixo do piso do estimador, onde a diferença é ruído da medida."""
+    checagens), salvo abaixo de -30 dB: tolerância posta DEPOIS de ver os números. Abaixo dela a
+    diferença com-sem troca de sinal entre sementes (-13,3 a +13,8 dB na fala dupla pesada), mas não está
+    provado que seja ruído do estimador (o acaso dele ali foi -43 dB, e o com régua deu -34,9)."""
     return com <= max(sem + 0.5, PISO_ECO_DB)
 
 
 def aec_desligado(mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
-    """Mutante do controle negativo: a régua devolve sempre o quadro do mic (o AEC desligado)."""
-    original = reco.sem_piora
+    """Mutante do controle negativo: a régua devolve sempre o quadro do mic (o AEC desligado). No código de
+    antes do conserto (sem `sem_piora`) não há onde injetar: devolve o próprio mic, que é o mesmo mutante."""
+    original = getattr(reco, "sem_piora", None)
+    if original is None:
+        return mic.copy()
     reco.sem_piora = lambda M, E: M
     try:
         return reco.cancel_echo(mic, ref)

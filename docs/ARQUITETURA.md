@@ -272,7 +272,8 @@ Medições e alternativas descartadas:
   (`tools/test_aec_guarda.py`): acoplamento de −36 dB vai de ERLE −15,5 a −7,3 dB (a
   50 ms ou mais da voz, de −14,8 a 0,0), casos sãos sem regressão, dano igual. Na fala dupla
   o que se mede é o eco que volta sob a voz (o voz/resto não discrimina: com o AEC desligado ele passa); a
-  −30 dB ou menos a diferença é ruído da medida, então lá o teste não prova custo nem ausência de custo. **Em
+  −30 dB ou menos (tolerância posta depois de ver os números) a diferença com/sem régua troca de sinal entre
+  sementes, então lá o teste não prova custo nem ausência de custo. **Em
   gravação real ainda não medido** (`tools/medir_aec.py` no arquivo de 21/08 15:00 e
   `tools/varrer_aec.py` nos 13 da § 8.5). A rede global de 1,05 continua.
 

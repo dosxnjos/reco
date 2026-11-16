@@ -214,6 +214,16 @@ def autoteste_gravar():
         esperado = "RuntimeError" if erro else None
         f += _ok(desligou == [1] and res[-1] == esperado and (res[0] is None) == bool(erro),
                  f"stop() {'levanta' if erro else 'normal'}: carga desligada {len(desligou)}x, erro={res[-1]}")
+    import contextlib
+    import io
+    buf = io.StringIO()
+    a.sem_dreno = False
+    with contextlib.redirect_stdout(buf):
+        rc = laudo(a, None, None, (None, 85.0, 12.0, True, [], "NoAudioCaptured"), None, {},
+                   {"mic": 1, "sys": 2})
+    linha = buf.getvalue().strip()
+    f += _ok(rc == 1 and linha.startswith("D1 ") and "erro=NoAudioCaptured valida=nao GATE=FALHOU" in linha,
+             f"gravacao perdida vira linha D1 de falha: {linha}")
     return f
 
 
