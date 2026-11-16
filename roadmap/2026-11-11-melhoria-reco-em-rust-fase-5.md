@@ -44,6 +44,12 @@
    — **prova:** `ls C:/Dev/Reco/roadmap/2026-11-11-melhoria-reco-em-rust.d/; git -C C:/Dev/Reco log --oneline 7c5c1a1..HEAD -- reco.py; grep -c "blocksize=CHUNK" C:/Dev/Reco/reco.py`
    → um relatório da Fase 4 na listagem, a lista de commits (ou vazia) e `2`
    **reprova se:** a contagem der `0` sem nota no relatório (A1 aplicado muda a linha de base) ou a Fase 4 não tiver relatório.
+   **Nota de 16/11/2026 (issue #17):** A1 e A1b entraram no Python pelo passo 3 de
+   `roadmap/2026-11-16-issues-17-21-22-34.md` (`captura.py`; o `reco.py` não tem mais `blocksize=CHUNK`, então
+   esta contagem dá `0` e é esperado). Os passos 2 e 3 desta fase foram puxados para lá: `tools/test_gravacao_sob_carga.py`
+   existe (sem `--exe`, que continua sendo deste passo 12) e a linha de base Python **sem** A1 está medida e
+   colada naquele roadmap, com o commit dela. A comparação do passo 16 (Rust) passa a ser contra o Python **com**
+   A1/A1b, ou seja, contra a rodada "depois" do mesmo roadmap.
 
 2. [ ] Criar `tools/test_gravacao_sob_carga.py` (novo, até 300 linhas), o D1 desenhado em
    `roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md:449-456`:

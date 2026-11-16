@@ -63,7 +63,7 @@ Valor fora de `pt`/`en`/`pl` segue o de antes: inglês no Tk e no motor, portugu
   (`tools/transcrever.py`, `tools/pretriar_transcricoes.py`) aceita os três.
 - **Transcrição vazia** grava `(no content recognized)` em todo idioma, de propósito: o motor e o
   `tools/paridade.py` a reconhecem por esse texto (D8 do plano).
-- **Módulos irmãos do `reco.py`** (`i18n_pl.py`, `i18n_prompts.py`, `antiloop.py`): o `reco.py` está acima do teto da trava de
+- **Módulos irmãos do `reco.py`** (`i18n_pl.py`, `i18n_prompts.py`, `antiloop.py`, `captura.py`): o `reco.py` está acima do teto da trava de
   tamanho e não cresce; o que entra de texto vai para módulo novo. Ele põe a própria pasta no `sys.path` antes de
   importá-los, porque `tools/` carregam o reco por caminho (`spec_from_file_location`); os dois specs do
   PyInstaller os listam em `hiddenimports`.
@@ -103,6 +103,16 @@ Medições e alternativas descartadas:
   sincronizados por um `threading.Barrier` antes do `__enter__` dos streams.
   Pausar **continua lendo e descarta** os frames (não para o stream) para os dois
   canais caírem em lockstep e L/R não dessincronizarem.
+  ⚠️ **Buffer de captura de 1 s e dreno da cauda (#17, 16/11/2026, `captura.py`).** O `blocksize` do
+  `soundcard` é a *duração do buffer* que o WASAPI aloca: com `blocksize=CHUNK` (1024) eram 22 ms, e o thread
+  que demorasse mais que isso (GIL, scheduler, GC, carga) perdia amostras sem aviso, gravadas como defasagem
+  permanente (o salto de 350-500 ms em 37% do acervo). Os recorders pedem `CAP_BUFFER_S` = 1 s e seguem lendo
+  em blocos de `CHUNK` (VU, ao vivo e latência iguais). Com o buffer grande, o que sobra nele no Parar seria
+  descartado no `__exit__` (até 1 s com o thread atrasado): `ler_canal` drena a cauda antes, só enquanto o
+  WASAPI tem pacote (`GetNextPacketSize > 0`; nunca `record(None)` com o buffer vazio, que fabrica zeros), com
+  teto de 0,25 s e de 2 buffers, e engole erro do dreno para não virar falha de canal. Provas:
+  `tools/test_captura.py` (sem hardware) e `tools/test_gravacao_sob_carga.py` (carga `parada`); números no
+  [roadmap das issues](../roadmap/2026-11-16-issues-17-21-22-34.md), passo 3.
   ⚠️ **A barreira sincroniza o INÍCIO dos streams, não o conteúdo** — o loopback
   entrega o primeiro bloco com um offset próprio, e como o `_pump` pareia por
   contagem de amostras, esse offset ficava gravado no arquivo (medido: +203 ms num
