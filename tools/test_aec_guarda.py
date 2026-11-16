@@ -24,8 +24,16 @@ código como está.
 4. Cenários sãos (acoplamento -12 dB alinhado, salto de 300 ms, fala dupla pesada), contíguo e em retalhos: ERLE
    com régua >= sem régua - 0,5 dB e dano com régua <= sem régua + 0,5 dB (não regride).
    Fala dupla (voz e eco juntos, o único lugar em que devolver o quadro do mic pode custar, porque põe o eco
-   de volta debaixo da voz), nos quatro cenários: voz sobre o resto da saída com régua >= sem régua - 0,5 dB;
-   imprime a fração de quadros devolvidos ao mic.
+   de volta debaixo da voz), nos quatro cenários: o eco que volta (`eco_na_dupla`, dB do eco de entrada) com
+   régua <= max(sem régua + 0,5 dB, -30 dB); imprime voz/resto e a fração de quadros devolvidos ao mic.
+   Correção de 16/11 (revisão): a régua antiga (voz/resto com régua >= sem - 0,5 dB) não discriminava: com o
+   AEC desligado o voz/resto fica igual ou melhor e passava. O piso de -30 dB foi posto DEPOIS de ver os
+   números (fala dupla pesada: -41,2 sem régua, -34,9 com), ancorado na projeção ao acaso do estimador
+   (eco de outra semente: -31,4 a -43,0 dB); entre sementes a diferença com/sem na fala dupla pesada varia
+   de -13,3 a +13,8 dB, ou seja, nesse nível é ruído da medida, não custo provado nem ausência de custo.
+   4c. Controle negativo dentro do teste: o mutante "AEC desligado" (régua devolve sempre o mic) reprova a
+   checagem 4b nos três cenários sãos (dá ~0 dB). No acoplamento baixo ela não discrimina por natureza (o
+   AEC sem régua só tira -0,7 dB de eco).
 5. Referência muda: saída com régua idêntica à sem régua.
 6. `sem_piora`: sem quadro pior devolve o próprio objeto; zera só os quadros piores; não altera a entrada.
 
@@ -94,6 +102,36 @@ def voz_na_dupla(c: dict, out: np.ndarray) -> float:
     É o único lugar em que devolver o quadro do mic pode custar: põe o eco de volta debaixo da voz."""
     v, o = c["voz"][c["dupla"]], out[c["dupla"]].astype(np.float64)
     return float(10 * np.log10(np.sum(v ** 2) / (np.sum((o - v) ** 2) + 1e-20)))
+
+
+PISO_ECO_DB = -30.0     # projeção ao acaso do estimador abaixo: -31,4 a -43,0 dB medidos (eco de outra semente)
+
+
+def eco_na_dupla(c: dict, out: np.ndarray) -> float:
+    """Na fala dupla, quanto do eco que entrou no mic sobra na saída, em dB do eco de entrada (0 = AEC
+    desligado; menor = melhor). Mínimos quadrados da saída sobre [voz, eco] nos trechos de fala dupla; o
+    coeficiente do eco é o que voltou. O `voz_na_dupla` não serve para isso: com o AEC desligado ele fica
+    igual ou melhor (+12,4 -> +36,1 dB no acoplamento baixo), porque mede também o dano na voz."""
+    d = c["dupla"]
+    eco = c["mic"][d].astype(np.float64) - c["voz"][d]
+    coef = np.linalg.lstsq(np.stack([c["voz"][d], eco], 1), out[d].astype(np.float64), rcond=None)[0]
+    return float(20 * np.log10(abs(coef[1]) + 1e-12))
+
+
+def eco_ok(sem: float, com: float) -> bool:
+    """Com a régua, o eco que volta na fala dupla não sobe mais de 0,5 dB (a tolerância das outras
+    checagens), salvo abaixo do piso do estimador, onde a diferença é ruído da medida."""
+    return com <= max(sem + 0.5, PISO_ECO_DB)
+
+
+def aec_desligado(mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
+    """Mutante do controle negativo: a régua devolve sempre o quadro do mic (o AEC desligado)."""
+    original = reco.sem_piora
+    reco.sem_piora = lambda M, E: M
+    try:
+        return reco.cancel_echo(mic, ref)
+    finally:
+        reco.sem_piora = original
 
 
 def _db(a: np.ndarray, b: np.ndarray) -> float:
@@ -218,13 +256,24 @@ def teste_cenarios() -> None:
         s, k = par_retalhos(rr, False), par_retalhos(rr, True)
         _linha("  em retalhos de ~3 s", s, k)
         check(k[0] >= s[0] - 0.5 and k[1] <= s[1] + 0.5, f"{nome} em retalhos: {s} -> {k}")
-    # 4b. fala dupla (voz e eco juntos), o único lugar em que devolver o quadro do mic pode custar
+    # 4b. fala dupla (voz e eco juntos), o único lugar em que devolver o quadro do mic pode custar:
+    # o eco que volta (voz/resto só informa: não discrimina, ver eco_na_dupla)
+    eco_sem = {}
     for nome, c in {"acoplamento baixo (-36 dB)": baixo, **saos}.items():
         TROCA.update(quadros=0, trocados=0)
-        s, k = voz_na_dupla(c, aec(c["mic"], c["ref"], False)), voz_na_dupla(c, aec(c["mic"], c["ref"], True))
+        o_s, o_k = aec(c["mic"], c["ref"], False), aec(c["mic"], c["ref"], True)
+        s, k = voz_na_dupla(c, o_s), voz_na_dupla(c, o_k)
+        eco_sem[nome], ek = eco_na_dupla(c, o_s), eco_na_dupla(c, o_k)
         fr = TROCA["trocados"] / max(1, TROCA["quadros"])
-        print(f"fala dupla, {nome:<28} voz/resto sem régua {s:+6.1f} dB | com régua {k:+6.1f} dB | quadros devolvidos ao mic {fr:5.1%}")
-        check(k >= s - 0.5, f"fala dupla, {nome}: voz/resto {s:+.1f} -> {k:+.1f} dB")
+        print(f"fala dupla, {nome:<28} eco que volta sem régua {eco_sem[nome]:+6.1f} dB | com régua {ek:+6.1f} dB"
+              f" | voz/resto {s:+.1f} -> {k:+.1f} dB | quadros devolvidos ao mic {fr:5.1%}")
+        check(eco_ok(eco_sem[nome], ek), f"fala dupla, {nome}: eco que volta {eco_sem[nome]:+.1f} -> {ek:+.1f} dB")
+    # 4c. controle negativo: com o AEC desligado (mutante), a checagem 4b reprova onde o AEC tira eco
+    # (no acoplamento baixo o AEC quase não tira eco: -0,7 dB, e ali ela não discrimina por natureza)
+    for nome, c in saos.items():
+        em = eco_na_dupla(c, aec_desligado(c["mic"], c["ref"]))
+        print(f"fala dupla, {nome:<28} mutante (AEC desligado): eco que volta {em:+6.1f} dB")
+        check(not eco_ok(eco_sem[nome], em), f"controle negativo: o mutante passou em {nome} ({em:+.1f} dB)")
     # 5. referência muda: nada muda
     mudo = cenario(14, -12.0, mudo=True)
     a, b = aec(mudo["mic"], mudo["ref"], False), aec(mudo["mic"], mudo["ref"], True)

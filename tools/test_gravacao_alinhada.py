@@ -4,11 +4,17 @@ E a prova ponta a ponta da Fase 1 (roadmap 2026-08-19-melhoria-antieco-de-verdad
 Sem audio tocando pelos alto-falantes nao existe conteudo comum entre mic e
 loopback, e nao ha o que medir — por isso este teste TOCA som na maquina.
 
-    python tools/test_gravacao_alinhada.py [segundos] [arquivo_de_fala.mp3] [--guardar]
+    python tools/test_gravacao_alinhada.py [segundos] sintetica|<arquivo> --pode-tocar [--guardar]
 
-Toca fala (por padrao, o canal do sistema da gravacao mais recente do Reco) pelo
-alto-falante padrao enquanto grava pelos dispositivos padrao, e no fim mede o
-atraso entre os canais do MP3 gerado.
+Toca fala pelo alto-falante padrao enquanto grava pelos dispositivos padrao, e no
+fim mede o atraso entre os canais do MP3 gerado.
+
+SOM PELA CAIXA SO COM O "PODE" DO GABRIEL NA HORA (16/11/2026: um teste tocou por
+mais de uma hora e meia uma reuniao dele gravada naquela manha). Sem `--pode-tocar`
+nao toca nada. A fala e SINTETICA (`sintetica`: ruido em silabas, semente fixa) ou
+um arquivo de som sintetico; nunca gravacao de ninguem: recusa arquivo dentro de
+Documents/Reco ou com "reco" no nome, e nao ha mais padrao que pegue a gravacao
+mais nova (`fonte_recusada`, `fala_para_tocar`).
 
 Gate: |atraso residual| < 160 amostras @16 kHz (10 ms). Antes da Fase 1 o mesmo
 arquivo dava 3241 amostras (203 ms), e outra gravacao dava -6385 (-399 ms).
@@ -18,6 +24,7 @@ Apaga o MP3 no fim (passe --guardar para manter).
 Nada de emoji nos prints: o console desta maquina e cp1252 e um caractere fora
 dele derruba o script com UnicodeEncodeError no meio do teste.
 """
+import os
 import sys
 import threading
 import time
@@ -27,41 +34,79 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import av                                                          # noqa: E402
-import soundcard as sc                                             # noqa: E402
+from scipy.signal import lfilter                                   # noqa: E402
 
 import reco                                                        # noqa: E402
 
-SECS = 50.0
-if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+SECS, FONTE = 50.0, None
+for _arg in [a for a in sys.argv[1:] if not a.startswith("-")]:
     try:
-        SECS = float(sys.argv[1])
+        SECS = float(_arg)
     except ValueError:
-        pass
+        FONTE = _arg
 GUARDAR = "--guardar" in sys.argv
+PODE_TOCAR = "--pode-tocar" in sys.argv
 OUT = Path(__file__).resolve().parents[1] / "temp"
 OUT.mkdir(exist_ok=True)
 GATE = 160          # amostras @16 kHz = 10 ms
+SINTETICA = "sintetica"
+PULO_S = 300.0      # arquivo longo: comeca 5 min adentro
 
 
-def fala_para_tocar(dur_s):
-    """Fala real: o canal do sistema (R) de uma gravacao existente do Reco."""
-    fonte = None
-    for arg in sys.argv[1:]:
-        if arg.lower().endswith((".mp3", ".wav", ".m4a")):
-            fonte = Path(arg)
-            break
+def fala_sintetica(dur_s, semente=17):
+    """Fala de mentira a 48 kHz: ruido colorido em silabas de 80-300 ms com pausas de
+    20-400 ms (semente fixa). Banda larga, para o `estimar_offset` ter onde travar
+    (tom puro nao serve); nao e gravacao de ninguem."""
+    rng = np.random.default_rng(semente)
+    n = int(dur_s * 48000)
+    env, i = np.zeros(n), 0
+    while i < n:
+        sil = int(rng.uniform(0.08, 0.30) * 48000)
+        env[i:i + sil] = rng.uniform(0.3, 1.0) * np.hanning(sil)[:n - i]
+        i += sil + int(rng.uniform(0.02, 0.40) * 48000)
+    x = lfilter([1.0], [1.0, -0.9], rng.standard_normal(n)) * env
+    return (x / (float(np.max(np.abs(x))) or 1.0) * 0.5).astype(np.float32)
+
+
+def _dentro(p, pasta):
+    a, b = (os.path.normcase(os.path.realpath(str(x))) for x in (p, pasta))
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def fonte_recusada(fonte):
+    """Motivo para NAO tocar `fonte` pela caixa (None = pode). Gravacao do Gabriel
+    nunca: nada dentro de Documents/Reco nem com "reco" no nome do arquivo."""
     if fonte is None:
-        pasta = Path.home() / "Documents" / "Reco"
-        cands = sorted(pasta.glob("gravacao_reco_*.mp3"),
-                       key=lambda p: p.stat().st_mtime, reverse=True)
-        if not cands:
-            return None, None
-        fonte = cands[0]
+        return "sem fala: passe 'sintetica' ou um arquivo de som sintetico"
+    if str(fonte) == SINTETICA:
+        return None
+    p = Path(fonte)
+    partes = [x.lower() for x in p.parts]
+    if _dentro(p, reco.default_output_dir()) or any(
+            a == "documents" and b == "reco" for a, b in zip(partes, partes[1:], strict=False)):
+        return "fica dentro de Documents/Reco (gravacao do Gabriel): recusado"
+    if "reco" in p.name.lower():
+        return "o nome do arquivo tem 'reco' (cara de gravacao do app): recusado"
+    if not p.is_file():
+        return f"arquivo nao existe: {p}"
+    return None
+
+
+def fala_para_tocar(dur_s, fonte):
+    """(x a 48 kHz, -6 dBFS, Path da fonte) ou (None, None) se o arquivo nao rende
+    audio. Levanta ValueError se a fonte e recusada (`fonte_recusada`)."""
+    motivo = fonte_recusada(fonte)
+    if motivo:
+        raise ValueError(f"fala recusada: {motivo}")
+    if str(fonte) == SINTETICA:
+        return fala_sintetica(dur_s), Path(SINTETICA)
+    fonte = Path(fonte)
     n_alvo = int(dur_s * 48000)
     blocos, got = [], 0
     with av.open(str(fonte)) as cont:
         rs = av.audio.resampler.AudioResampler(format="fltp", layout="stereo", rate=48000)
-        cont.seek(int(300 * av.time_base))      # 5 min adentro: ja ha conversa
+        if cont.duration and cont.duration / av.time_base > PULO_S + dur_s:
+            cont.seek(int(PULO_S * av.time_base))
         for frame in cont.decode(audio=0):
             for r_ in rs.resample(frame):
                 a = r_.to_ndarray().astype(np.float32)
@@ -77,6 +122,7 @@ def fala_para_tocar(dur_s):
 
 
 def toca(x, parar):
+    import soundcard as sc                      # so aqui: importar o modulo nao toca nada
     spk = sc.default_speaker()
     with spk.player(samplerate=48000, channels=1, blocksize=2048) as pl:
         i = 0
@@ -117,9 +163,17 @@ def atraso_do_mp3(path, jan_s=15.0):
 
 
 def main():
-    x, fonte = fala_para_tocar(SECS + 5)
+    if not PODE_TOCAR:
+        print("este teste TOCA som pela caixa e grava pelo microfone: so com o 'pode' "
+              "do Gabriel na hora, e entao --pode-tocar")
+        return 2
+    try:
+        x, fonte = fala_para_tocar(SECS + 5, FONTE)
+    except ValueError as e:
+        print(e)
+        return 2
     if x is None:
-        print("sem arquivo de fala para tocar — passe um .mp3 como argumento")
+        print("a fala nao rendeu audio nenhum")
         return 2
     mics, spks = reco.list_capture_devices()
     mic_id, sys_id = reco.default_mic_id(), reco.default_speaker_id()

@@ -106,12 +106,17 @@ Medições e alternativas descartadas:
   ⚠️ **Buffer de captura de 1 s e dreno da cauda (#17, 16/11/2026, `captura.py`).** O `blocksize` do
   `soundcard` é a *duração do buffer* que o WASAPI aloca: com `blocksize=CHUNK` (1024) eram 22 ms, e o thread
   que demorasse mais que isso (GIL, scheduler, GC, carga) perdia amostras sem aviso, gravadas como defasagem
-  permanente (o salto de 350-500 ms em 37% do acervo). Os recorders pedem `CAP_BUFFER_S` = 1 s e seguem lendo
+  permanente. Que isso seja a causa do salto de 350-500 ms em 37% do acervo é **hipótese** do
+  [roadmap do salto](../roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md), não medida: o D1 sob carga desta
+  máquina saiu inconclusivo antes e depois. Os recorders pedem `CAP_BUFFER_S` = 1 s e seguem lendo
   em blocos de `CHUNK` (VU, ao vivo e latência iguais). Com o buffer grande, o que sobra nele no Parar seria
   descartado no `__exit__` (até 1 s com o thread atrasado): `ler_canal` drena a cauda antes, só enquanto o
   WASAPI tem pacote (`GetNextPacketSize > 0`; nunca `record(None)` com o buffer vazio, que fabrica zeros), com
-  teto de 0,25 s e de 2 buffers, e engole erro do dreno para não virar falha de canal. Provas:
-  `tools/test_captura.py` (sem hardware) e `tools/test_gravacao_sob_carga.py` (carga `parada`); números no
+  teto de 0,25 s e de 2 buffers, e engole erro do dreno para não virar falha de canal. Prova: só
+  `tools/test_captura.py` (sem hardware, WASAPI falso). A prova em hardware (`tools/test_gravacao_sob_carga.py`)
+  ficou **incompleta e com critério reprovado**: na carga `parada` o déficit do mic ficou a 148 ms do repouso
+  (regra: < 30), o `--sem-dreno` não perdeu os ≥ 200 ms previstos, e sob `gil` as 3 corridas perderam a
+  gravação (2 por morte do LAME). Números crus e o que falta (só com o «pode» do Gabriel, fala sintética):
   [roadmap das issues](../roadmap/2026-11-16-issues-17-21-22-34.md), passo 3.
   ⚠️ **A barreira sincroniza o INÍCIO dos streams, não o conteúdo** — o loopback
   entrega o primeiro bloco com um offset próprio, e como o `_pump` pareia por
@@ -126,7 +131,8 @@ Medições e alternativas descartadas:
   sem alinhar, tentando de novo a cada minuto; `alinhamento()` expõe o estado para
   log/testes. Provas: `tools/test_alinhamento.py` (unitário, sem hardware) e
   `tools/test_gravacao_alinhada.py` (grava tocando áudio de verdade; gate: pior
-  janela < 10 ms — medido −0,3 ms). Alinhar **não** é processar o áudio: não há
+  janela < 10 ms — medido −0,3 ms; desde 16/11 só com o «pode» do Gabriel, `--pode-tocar`
+  e fala sintética). Alinhar **não** é processar o áudio: não há
   filtro nem ganho, só descarte de amostras.
 - **Encode em streaming (desde 28/07/2026):** um terceiro thread (`_encode_loop`)
   drena os buffers dos dois canais a cada 200 ms, pareia **só o trecho que ambos
@@ -264,7 +270,9 @@ Medições e alternativas descartadas:
   roadmap desenhou: o mínimo quadrado tem `h = 0` como candidato, então o bloco inteiro
   nunca piora e a régua por bloco não dispara. Em sinal sintético
   (`tools/test_aec_guarda.py`): acoplamento de −36 dB vai de ERLE −15,5 a −7,3 dB (a
-  50 ms ou mais da voz, de −14,8 a 0,0), casos sãos sem regressão, dano igual. **Em
+  50 ms ou mais da voz, de −14,8 a 0,0), casos sãos sem regressão, dano igual. Na fala dupla
+  o que se mede é o eco que volta sob a voz (o voz/resto não discrimina: com o AEC desligado ele passa); a
+  −30 dB ou menos a diferença é ruído da medida, então lá o teste não prova custo nem ausência de custo. **Em
   gravação real ainda não medido** (`tools/medir_aec.py` no arquivo de 21/08 15:00 e
   `tools/varrer_aec.py` nos 13 da § 8.5). A rede global de 1,05 continua.
 

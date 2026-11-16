@@ -1,14 +1,19 @@
 """D1: gravacao REAL sob carga. Mede o residual mic x sistema por janela de 5 s, as
 descontinuidades do WASAPI por canal e o deficit de amostras do mic (#17).
 
-    python tools/test_gravacao_sob_carga.py [segundos] --fala <arquivo.mp3>
+    python tools/test_gravacao_sob_carga.py [segundos] --fala sintetica --pode-tocar
         [--carga cpu|gil|parada|nenhuma] [--parada-ms 300] [--sem-dreno] [--guardar]
-    python tools/test_gravacao_sob_carga.py --autoteste      (sem hardware)
+    python tools/test_gravacao_sob_carga.py --autoteste      (sem hardware, sem som)
 
 Grava pelos dispositivos padrao com `reco.DualRecorder` (sem o app), tocando a fala
 pelo alto-falante (`fala_para_tocar`/`toca`/`atraso_do_mp3` de
-`tools/test_gravacao_alinhada.py`). `--fala` e obrigatorio: o padrao daquele script
-pega o MP3 mais novo de Documents/Reco, que pode ser uma gravacao em curso.
+`tools/test_gravacao_alinhada.py`). SOM PELA CAIXA SO COM O "PODE" DO GABRIEL NA
+HORA: sem `--pode-tocar` nao toca nem grava nada. `--fala` e `sintetica` (gerada
+aqui) ou um arquivo de som sintetico; gravacao dele nunca (recusa Documents/Reco e
+nome com "reco"; 16/11/2026: a corrida tocou uma reuniao dele por 1h40). A carga
+desliga em `finally`; `stop()` que levanta (NoAudioCaptured) vira linha D1 com
+`valida=nao erro=<tipo> GATE=FALHOU`. Morte do LAME (assert em C) mata o processo:
+ai nem o `finally` roda, e o roteiro mata a carga que sobrar.
 
 Cargas: `cpu` = N processos `python -c "while True: pass"` (N = nucleos logicos); `gil` =
 um thread Python no mesmo processo em trabalho puro (a disputa de GIL do modo ao vivo);
@@ -17,7 +22,7 @@ roda nele) e 0,1 s antes do Parar: o que o buffer de 22 ms nao aguenta e o de 1 
 (A1), e a cauda que so o dreno salva (A1b; `--sem-dreno` e o controle negativo).
 
 Linha final `D1 carga=<c> motor=python cpu_medio=<%> pior_ms=<x> seg_acima_50ms=<s>
-maior_trecho_acima_50ms_s=<t> glitches=<g> ... GATE=<PASSOU|REPROVOU|INCONCLUSIVO>`
+maior_trecho_acima_50ms_s=<t> glitches=<g> ... GATE=<PASSOU|REPROVOU|INCONCLUSIVO|FALHOU>`
 (regra de leitura: roadmap 2026-11-16-issues-17-21-22-34, passo 3). Gate do D1: nenhum
 trecho acima de 50 ms por mais de 5 s seguidos; glitches podem ser > 0; menos da metade
 das janelas com correlacao confiavel = INCONCLUSIVO. `deficit_mic_ms` = (amostras do
@@ -125,8 +130,101 @@ def autoteste():
     for th in (threading.Thread(target=_rec_mic), threading.Thread(target=_rec_sys)):
         th.start(), th.join()
     ok(cont == {"mic": 3, "sys": 1, "outro": 0}, f"contador por canal e sem dedup: {cont}")
+    falhas += autoteste_fala() + autoteste_gravar()
     print(f"autoteste: falhas {falhas}")
     return 1 if falhas else 0
+
+
+def _ok(cond, msg):
+    print(("OK    " if cond else "FALHA ") + msg)
+    return 0 if cond else 1
+
+
+def autoteste_fala():
+    """A fala nunca sai de gravacao do Gabriel (nada aqui toca som nem le Documents/Reco)."""
+    import tempfile
+    import wave
+
+    import numpy as np
+    import test_gravacao_alinhada as tga
+
+    import reco
+    f = 0
+    abertos, av_open = [], tga.av.open
+
+    def espiao(p, *a, **k):
+        abertos.append(str(p))
+        return av_open(p, *a, **k)
+    tga.av.open = espiao
+    try:
+        for fonte in (None, reco.default_output_dir() / "x.flac",
+                      Path.home() / "Documents" / "Reco" / "y.opus", "C:/t/gravacao_reco_1.ogg"):
+            try:
+                tga.fala_para_tocar(10, fonte)
+                f += _ok(False, f"fala recusada: {fonte}")
+            except ValueError:
+                f += _ok(True, f"fala recusada: {fonte}")
+        f += _ok(not abertos, f"nenhum arquivo aberto nas recusas: {abertos}")
+        f += _ok(barrar(argparse.Namespace(pode_tocar=False, fala="sintetica")) is not None,
+                 "sem --pode-tocar nao toca")
+        f += _ok(barrar(argparse.Namespace(pode_tocar=True, fala=None)) is not None, "sem --fala nao toca")
+        x, _ = tga.fala_para_tocar(20, "sintetica")
+        n = 16000 * 10
+        y = x[::3][:n + 1600]
+        d, q = reco.estimar_offset(y[:n], np.concatenate([np.zeros(800), y])[:n], sr=16000)
+        f += _ok(len(x) == 20 * 48000 and abs(abs(d) - 800) <= 2 and q >= reco.ALIGN_Q_MIN,
+                 f"fala sintetica: 20 s, atraso de 800 amostras achado ({d:+d}, q={q:.2f})")
+        with tempfile.TemporaryDirectory() as tmp:
+            curto = Path(tmp) / "curto.wav"
+            with wave.open(str(curto), "wb") as w:
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(48000)
+                w.writeframes((x[:48000 * 15] * 30000).astype("<i2").tobytes())
+            xc, _ = tga.fala_para_tocar(10, curto)
+            f += _ok(xc is not None and len(xc) == 480000, "arquivo de 15 s rende 10 s (sem o pulo de 300 s)")
+    finally:
+        tga.av.open = av_open
+    return f
+
+
+def autoteste_gravar():
+    """A carga desliga mesmo quando o stop() levanta (NoAudioCaptured)."""
+    import types
+    f, desligou = 0, []
+    reco_falso = types.SimpleNamespace(default_mic_id=lambda: "m", default_speaker_id=lambda: "s",
+                                       OUT_SR=16000, OUT_CH=2, MP3_BR=96)
+
+    class RecFalso:
+        recording = True
+
+        def __init__(self, erro):
+            self.erro = erro
+
+        def start(self, *a, **k):
+            pass
+
+        def stop(self):
+            if self.erro:
+                raise self.erro("gravacao perdida")
+            return Path("x.mp3")
+    a = argparse.Namespace(segundos=0.1, parada_ms=300.0, carga="falsa")
+    montar = lambda _c, _p: lambda: desligou.append(1)
+    for erro in (RuntimeError, None):
+        desligou.clear()
+        res = gravar(a, reco_falso, RecFalso(erro), None, lambda _x, _p: None, None, [], {}, montar)
+        esperado = "RuntimeError" if erro else None
+        f += _ok(desligou == [1] and res[-1] == esperado and (res[0] is None) == bool(erro),
+                 f"stop() {'levanta' if erro else 'normal'}: carga desligada {len(desligou)}x, erro={res[-1]}")
+    return f
+
+
+def barrar(a):
+    """Motivo para nao rodar a corrida (None = roda). Tudo antes de qualquer dispositivo."""
+    from test_gravacao_alinhada import fonte_recusada
+    if not a.pode_tocar:
+        return ("esta corrida TOCA som pela caixa e grava pelo microfone: so com o 'pode' do "
+                "Gabriel na hora, e entao --pode-tocar")
+    motivo = fonte_recusada(a.fala)
+    return f"--fala: {motivo}" if motivo else None
 
 
 def montar_carga(carga, parar):
@@ -204,35 +302,41 @@ def esperar(segundos, pastas, antes):
     return True
 
 
-def gravar(a, reco, rec, x, toca, out, pastas, antes):
+def gravar(a, reco, rec, x, toca, out, pastas, antes, montar=None):
     parar, t0_ref, paradas = threading.Event(), [None], []
     on_level = (nivel_com_parada(a.segundos, a.parada_ms / 1000, t0_ref, paradas)
                 if a.carga == "parada" else None)
-    desliga = montar_carga(a.carga, parar)
-    time.sleep(2.0 if a.carga == "cpu" else 0.0)              # a carga pega antes de gravar
-    rec.start(reco.default_mic_id(), reco.default_speaker_id(), on_level=on_level,
-              on_error=lambda k, m: print(f"  [erro {k}] {m}"), out_sr=reco.OUT_SR,
-              out_channels=reco.OUT_CH, bitrate=reco.MP3_BR, out_dir=out)
-    if not rec.recording:
+    desliga = (montar or montar_carga)(a.carga, parar)
+    try:                                                      # carga e som param mesmo se algo levantar
+        time.sleep(2.0 if a.carga == "cpu" else 0.0)          # a carga pega antes de gravar
+        rec.start(reco.default_mic_id(), reco.default_speaker_id(), on_level=on_level,
+                  on_error=lambda k, m: print(f"  [erro {k}] {m}"), out_sr=reco.OUT_SR,
+                  out_channels=reco.OUT_CH, bitrate=reco.MP3_BR, out_dir=out)
+        if not rec.recording:
+            return None
+        threading.Thread(target=toca, args=(x, parar), daemon=True).start()
+        c0 = tempos_cpu()
+        t0_ref[0] = time.perf_counter()
+        valida = esperar(a.segundos, pastas, antes)
+        cpu = cpu_pct(c0, tempos_cpu())
+        ts = time.perf_counter()
+        try:
+            path, erro = rec.stop(), None
+        except Exception as e:            # NoAudioCaptured: gravacao inteira perdida (adendo 1)
+            path, erro = None, type(e).__name__
+        stop_ms = (time.perf_counter() - ts) * 1000
+        return path, cpu, stop_ms, valida and estado_pasta(pastas) == antes, paradas, erro
+    finally:
+        parar.set()
         desliga()
-        return None
-    threading.Thread(target=toca, args=(x, parar), daemon=True).start()
-    c0 = tempos_cpu()
-    t0_ref[0] = time.perf_counter()
-    valida = esperar(a.segundos, pastas, antes)
-    cpu = cpu_pct(c0, tempos_cpu())
-    ts = time.perf_counter()
-    path = rec.stop()
-    stop_ms = (time.perf_counter() - ts) * 1000
-    parar.set()
-    desliga()
-    return path, cpu, stop_ms, valida and estado_pasta(pastas) == antes, paradas
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("segundos", nargs="?", type=float, default=180.0)
-    ap.add_argument("--fala")
+    ap.add_argument("--fala", help="'sintetica' ou arquivo de som sintetico (nunca gravacao)")
+    ap.add_argument("--pode-tocar", action="store_true",
+                    help="o Gabriel disse 'pode' agora para tocar som e gravar pelo microfone")
     ap.add_argument("--carga", choices=["cpu", "gil", "parada", "nenhuma"], default="nenhuma")
     ap.add_argument("--parada-ms", type=float, default=300.0)
     ap.add_argument("--sem-dreno", action="store_true")
@@ -241,8 +345,9 @@ def main():
     a = ap.parse_args()
     if a.autoteste:
         return autoteste()
-    if not a.fala or not Path(a.fala).is_file():
-        print("passe --fala <arquivo.mp3> (fechado, fora de Documents/Reco de preferencia)")
+    motivo = barrar(a)
+    if motivo:
+        print(motivo)
         return 2
     from test_gravacao_alinhada import OUT, atraso_do_mp3, fala_para_tocar, toca
 
@@ -255,8 +360,11 @@ def main():
     if a.sem_dreno:
         import captura
         captura.drenar_cauda = lambda *_a, **_k: 0            # controle negativo do A1b
+    x, fonte = fala_para_tocar(a.segundos + 5, a.fala)
+    if x is None:
+        print(f"a fala nao rendeu audio nenhum: {a.fala}")
+        return 2
     bufs, glitches, Contado = instrumentar(reco)
-    x, fonte = fala_para_tocar(a.segundos + 5)
     print(f"fala: {fonte.name} | carga: {a.carga} | {a.segundos:.0f} s | a1="
           f"{'sim' if hasattr(reco, 'CAP_BUFFER_S') else 'nao'}"
           f"{' | SEM DRENO' if a.sem_dreno else ''}")
@@ -270,7 +378,13 @@ def main():
 
 
 def laudo(a, reco, r, res, atraso_do_mp3, bufs, glitches):
-    path, cpu, stop_ms, valida, paradas = res
+    path, cpu, stop_ms, valida, paradas, erro = res
+    if path is None:                                          # adendo (1): conta como falha
+        print(f"D1 carga={a.carga} motor=python cpu_medio={cpu:.0f} glitches="
+              f"{glitches['mic'] + glitches['sys']} glitch_mic={glitches['mic']} "
+              f"glitch_sys={glitches['sys']} stop_ms={stop_ms:.0f} "
+              f"dreno={'nao' if a.sem_dreno else 'sim'} erro={erro} valida=nao GATE=FALHOU")
+        return 1
     todas, conf = atraso_do_mp3(path, jan_s=JAN_S)
     todas = todas or []
     acima_s, maior_s = contar_trechos(todas, reco.ALIGN_Q_MIN)
