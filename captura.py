@@ -34,6 +34,9 @@ CAP_BUFFER_S = 1.0          # A1: buffer de captura pedido ao WASAPI (s); 0,25 s
                             # 120-270 ms nos eventos medidos de 21/08 (roadmap do salto § 1.1)
 DRENO_TETO_S = 0.25         # A1b: teto de tempo do dreno; o stop() inteiro tem de ficar < 500 ms
 DRENO_TETO_BUFFERS = 2      # A1b: teto de quadros do dreno, em buffers inteiros
+SILENCIO_S = 1.0            # A2: sem pacote por mais que isso, completa com zeros até o relógio
+FOLGA_S = 0.2               # A2: nunca completa os últimos 200 ms (um pacote atrasado ainda vem)
+TOLERANCIA_S = 0.02         # A2: diferença menor que isso entre posição e contagem não se corrige
 
 
 class TravaEscrita:
@@ -61,6 +64,108 @@ class TravaEscrita:
     def discard(self):
         with self._trava():
             return self._discard()
+
+
+def _pacote(r):
+    """Um pacote do WASAPI com o horário dele (QPC, em ns), ou None se o WASAPI marcou erro
+    de horário. O `soundcard` chama o mesmo `GetBuffer`, mas passa NULL nas duas posições e
+    perde a informação que diz se um trecho foi atraso ou silêncio de verdade."""
+    import soundcard.mediafoundation as mf
+    ffi = mf._ffi
+    data, n, fl = ffi.new("BYTE**"), ffi.new("UINT32*"), ffi.new("DWORD*")
+    dev, qpc = ffi.new("UINT64*"), ffi.new("UINT64*")
+    cli = r._ppCaptureClient
+    mf._com.check_error(cli[0][0].lpVtbl.GetBuffer(cli[0], data, n, fl, dev, qpc))
+    nch, nf, flags = len(set(r.channelmap)), n[0], fl[0]
+    if nf and data[0] == ffi.NULL:
+        raise RuntimeError("Could not create capture buffer")
+    chunk = (np.frombuffer(ffi.buffer(data[0], nf * 4 * nch), dtype=np.float32).copy() if nf
+             else np.zeros(0, np.float32))
+    if flags & 0x2:                                     # AUDCLNT_BUFFERFLAGS_SILENT
+        chunk[:] = 0
+    if r._is_first_frame:                               # o 1º pacote sempre vem marcado
+        flags &= ~0x1
+        r._is_first_frame = False
+    if flags & 0x1:                                     # DATA_DISCONTINUITY: o mesmo aviso do soundcard
+        import warnings
+        warnings.warn("data discontinuity in recording", mf.SoundcardRuntimeWarning, stacklevel=2)
+    if nf:
+        r._capture_release(nf)
+    return chunk, (None if flags & 0x4 else qpc[0] * 100)   # 0x4: TIMESTAMP_ERROR
+
+
+class Relogio:
+    """A2 (#17, 17/11): substitui o `_record_chunk` do `soundcard` num recorder.
+
+    O original, sem pacote por 40 ms, inventa zeros pelo relógio; sob carga o pacote real
+    chega depois mesmo assim e o canal fica com mais amostras que o tempo (noite de 17/11:
+    48 s no mic e 126 s no sistema, em 180 s). Aqui cada pacote traz o horário do 1º quadro
+    (QPC): a contagem do canal acompanha esse horário. Pacote atrasado depois de zeros
+    inventados perde a parte que os zeros já cobriram; buraco real (silêncio do loopback,
+    pacote perdido) vira zeros do tamanho exato. Zero inventado só depois de `SILENCIO_S`
+    sem pacote, e só até `FOLGA_S` antes do relógio. Sem horário (TIMESTAMP_ERROR), o pacote
+    entra como veio. Prova sem som: `tools/test_captura.py` § A2."""
+
+    def __init__(self, r, parar=None, pacote=_pacote, agora=time.perf_counter_ns,
+                 dormir=time.sleep):
+        self.r, self.parar, self.pacote, self.agora, self.dormir = r, parar, pacote, agora, dormir
+        self.sr, self.nch = r.samplerate, len(set(r.channelmap))
+        self.t0 = agora()                               # o stream já foi iniciado no __enter__
+        self.ocioso = None
+        self.emitidos = 0
+        self.inventados = self.cortados = 0             # quadros, para o diagnóstico
+
+    def _quadros(self, ns):
+        return int(round(ns / 1e9 * self.sr))
+
+    def _inventar(self, folga_s):
+        """Zeros até `folga_s` antes do relógio; None se a contagem já chegou lá."""
+        falta = self._quadros(self.agora() - self.t0) - int(folga_s * self.sr) - self.emitidos
+        if falta <= 0:
+            return None
+        self.emitidos += falta
+        self.inventados += falta
+        return np.zeros(falta * self.nch, np.float32)
+
+    def _acertar(self, chunk, qpc):
+        """Põe o pacote na posição do horário dele: zeros antes se houve buraco, corte do
+        começo se os zeros inventados já cobriram esse trecho."""
+        nf = len(chunk) // self.nch
+        if qpc is None:
+            self.emitidos += nf
+            return chunk
+        gap = self._quadros(qpc - self.t0) - self.emitidos
+        if abs(gap) > TOLERANCIA_S * self.sr:
+            if gap > 0:
+                chunk = np.concatenate([np.zeros(gap * self.nch, np.float32), chunk])
+                self.inventados += gap
+            else:
+                corte = min(-gap, nf)
+                chunk = chunk[corte * self.nch:]
+                self.cortados += corte
+        self.emitidos += len(chunk) // self.nch
+        return chunk
+
+    def __call__(self):
+        while True:
+            if self.r._capture_available_frames() == 0:
+                if self.ocioso is None:
+                    self.ocioso = self.agora()
+                self.dormir(self.r.deviceperiod[1] / 4)
+                parando = self.parar is not None and self.parar.is_set()
+                if parando or (self.agora() - self.ocioso) / 1e9 > SILENCIO_S:
+                    zeros = self._inventar(0.0 if parando else FOLGA_S)
+                    if zeros is None and parando:           # no Parar o record() não pode esperar
+                        self.emitidos += 1
+                        zeros = np.zeros(self.nch, np.float32)
+                    if zeros is not None:
+                        self.ocioso = self.agora()
+                        return zeros
+                continue
+            self.ocioso = None
+            chunk = self._acertar(*self.pacote(self.r))
+            if len(chunk):
+                return chunk
 
 
 def _mono(data, media):
@@ -105,6 +210,8 @@ def ler_canal(r, numframes, parar, pausa, chunks, lock, nivel, media=False, sr=4
         if arr.size:
             nivel(float(np.sqrt(np.mean(arr ** 2))))
 
+    if hasattr(r, "deviceperiod") and hasattr(r, "_capture_available_frames"):
+        r._record_chunk = Relogio(r, parar)             # A2: contagem presa ao horário do pacote
     while not parar.is_set():
         guarda(r.record(numframes=numframes))
     return drenar_cauda(r, guarda, sr)

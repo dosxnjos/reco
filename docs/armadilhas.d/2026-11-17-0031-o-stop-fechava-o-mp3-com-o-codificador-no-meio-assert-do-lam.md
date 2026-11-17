@@ -13,7 +13,7 @@ som, isso reproduz a mesma família de assert (`bitstream.c`). As mortes de 16/1
 publicada): a primeira reprodução foi nele. Que o buffer de 1 s a torne mais frequente é hipótese.
 
 **O que fazer:** `MP3Writer` herda de `captura.TravaEscrita`: `feed`, `close` e `discard` sob a mesma trava, e `feed`
-depois do fechamento é descartado. Prova sem som em `tools/test_captura.py` (4 corridas em processo filho): com a
+depois do fechamento é descartado. Prova sem som em `tools/test_trava_mp3.py` (4 corridas em processo filho): com a
 trava `falhas 0`; sem ela `falhas 4` (3 com rc 3). Limite: a trava troca a morte por um corte silencioso do que o
 codificador ainda devia quando o join estourou (o `feed` depois do fechamento é descartado); o tamanho desse corte
 não foi medido. O `stop()` continua podendo passar de 500 ms sob carga.

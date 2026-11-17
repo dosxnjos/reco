@@ -211,5 +211,88 @@ with tempfile.TemporaryDirectory() as tmp:
                            timeout=180)
         ok(p.returncode == 0 and "erros []" in p.stdout,
            f"fechar com o feed no meio ({i + 1}/4): rc={p.returncode} {p.stdout.strip()[-60:]}")
+# A2 (17/11): a contagem do canal presa ao horario de cada pacote (captura.Relogio). WASAPI de
+# mentira com tempo simulado: pacotes de 480 quadros, cada um com o horario do 1o quadro e com
+# o proprio numero como valor, entregues na hora que o cenario manda. Confere que, ao fim, a
+# contagem bate com o relogio e que cada amostra depois do incidente esta na posicao certa.
+import soundcard.mediafoundation as _mf                            # noqa: E402
+
+import captura                                                     # noqa: E402
+
+MS = 1_000_000
+
+
+class Wasapi:
+    def __init__(self, entregas):
+        self.samplerate, self.channelmap, self.deviceperiod = 48000, [0], (0.01, 0.003)
+        self._pending_chunk, self._is_first_frame = np.zeros(0, np.float32), True
+        self.t, self.fila, self.agenda = 0, deque(), deque(sorted(entregas))
+
+    def avanca(self, s):
+        self.t += max(int(s * 1e9), 1)
+
+    def _capture_available_frames(self):
+        while self.agenda and self.agenda[0][0] <= self.t:
+            _, i = self.agenda.popleft()
+            self.fila.append((np.full(PACOTE, float(i), np.float32), i * 10 * MS))
+        return PACOTE if self.fila else 0
+
+    def pacote(self, _r):
+        return self.fila.popleft()
+
+
+def cenario(entregas, ate_s, parar=None):
+    w = Wasapi(entregas)
+    rel = captura.Relogio(w, parar, pacote=w.pacote, agora=lambda: w.t, dormir=w.avanca)
+    w._record_chunk = rel
+    out = []
+    while w.t < ate_s * 1e9:
+        out.append(_mf._Recorder.record(w, 1024)[:, 0])
+    return np.concatenate(out), rel
+
+
+def normal(i):                                   # pacote i capturado em i*10 ms, entregue 10 ms depois
+    return ((i + 1) * 10 * MS, i)
+
+
+def no_lugar(x, de_s, ate_s):
+    """Amostras de `de_s` a `ate_s` com o valor do pacote daquele instante."""
+    a, b = int(de_s * 48000), min(int(ate_s * 48000), len(x))
+    esperado = np.arange(a, b) // PACOTE
+    return b > a and bool(np.all(x[a:b] == esperado))
+
+
+# 1) normal: nada inventado, nada cortado
+x, rel = cenario([normal(i) for i in range(600)], 5.5)
+ok(rel.inventados == 0 and rel.cortados == 0 and no_lugar(x, 0, 5.4),
+   f"A2 normal: nada inventado nem cortado ({rel.inventados}/{rel.cortados})")
+# 2) atraso de 1,5 s (o caso da noite): pacotes de 1,0 a 2,5 s chegam todos em 2,6 s
+ent = [normal(i) if not 100 <= i < 250 else (2600 * MS, i) for i in range(600)]
+x, rel = cenario(ent, 5.5)
+ok(no_lugar(x, 2.7, 5.4) and abs(len(x) - 5.5 * 48000) < 0.3 * 48000,
+   f"A2 atraso: depois do atraso cada amostra no lugar; total {len(x) / 48000:.2f} s em 5,5 s "
+   f"(inventados {rel.inventados}, cortados {rel.cortados})")
+# 3) silencio de verdade (loopback mudo): nenhum pacote de 1,0 a 4,0 s
+x, rel = cenario([normal(i) for i in range(600) if not 100 <= i < 400], 5.5)
+ok(no_lugar(x, 4.1, 5.4) and not np.any(x[int(1.05 * 48000):int(3.9 * 48000)]),
+   f"A2 silencio: zeros no buraco e o resto no lugar (inventados {rel.inventados})")
+# 4) pacote perdido (overrun): 100 ms que nunca chegam
+x, rel = cenario([normal(i) for i in range(600) if not 100 <= i < 110], 5.5)
+ok(no_lugar(x, 1.15, 5.4), f"A2 perda: o que vem depois do buraco fica no lugar ({rel.inventados})")
+# 5) controle: o comportamento do soundcard (zeros depois de 40 ms, sem acertar pelo horario)
+_orig = (captura.SILENCIO_S, captura.Relogio._acertar)
+captura.SILENCIO_S = 0.04
+captura.Relogio._acertar = lambda self, chunk, qpc: (setattr(self, "emitidos", self.emitidos + len(chunk)) or chunk)
+x, rel = cenario(ent, 5.5)
+captura.SILENCIO_S, captura.Relogio._acertar = _orig
+ok(not no_lugar(x, 2.7, 5.4), f"A2 controle: sem o horario, o atraso desloca o resto ({len(x) / 48000:.2f} s)")
+# 6) no Parar, com o loopback mudo, o record() volta logo (nao espera o SILENCIO_S)
+_p = threading.Event()
+_p.set()
+w = Wasapi([])
+rel = captura.Relogio(w, _p, pacote=w.pacote, agora=lambda: w.t, dormir=w.avanca)
+w._record_chunk = rel
+_mf._Recorder.record(w, 1024)
+ok(w.t < 0.1e9, f"A2 parar: record() volta em {w.t / 1e6:.1f} ms simulados com o canal mudo")
 print(f"captura: falhas {falhas}")
 sys.exit(1 if falhas else 0)

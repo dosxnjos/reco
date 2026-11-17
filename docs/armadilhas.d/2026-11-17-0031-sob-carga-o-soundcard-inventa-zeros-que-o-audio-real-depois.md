@@ -18,6 +18,8 @@ com 14 processos em laço:
 
 **O que fazer:** não ler o `deficit_mic_ms` como áudio perdido. Contar reais e inventados por canal antes de concluir.
 Numa corrida `cpu`, o A1 tirou a perda real (descontinuidades de 2.333 para 3; sob `gil` o mic ainda teve 33 e o
-sistema 1.018, sem explicação provada); os zeros inventados são outro defeito, que fica para um
+sistema 1.018, sem explicação provada). Conserto em teste (A2, 17/11): `captura.Relogio` lê o horário QPC de cada
+pacote (o `soundcard` passa NULL no `GetBuffer`) e prende a contagem a ele; prova sem som em `tools/test_captura.py`
+§ A2, falta a prova em hardware. Os zeros inventados eram outro defeito, que fica para um
 conserto à parte (e, enquanto ele existir, o D1 com `--carga cpu` sai INCONCLUSIVO por construção). Números crus:
 `roadmap/2026-11-16-issues-17-21-22-34.md`, seção da noite de 16/11.
