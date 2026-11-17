@@ -32,7 +32,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:   # módulos irmãos (i
 from i18n_pl import TR_PL as _TR_PL              # tabela PT->PL da janela Tk (Toni Nowak, PR #7)
 from i18n_prompts import PROMPT_RESUMO           # prompt do resumo IA por idioma (re-exportado)
 from antiloop import sem_eco, texto_corrido      # tira o eco entre janelas, fala a fala (#31)
-from captura import CAP_BUFFER_S, ler_canal      # buffer de 1 s e dreno da cauda na captura (#17)
+from captura import CAP_BUFFER_S, TravaEscrita, ler_canal   # buffer de 1 s, dreno e trava do MP3 (#17)
 from aec_guarda import sem_piora                 # régua local da rede do cancel_echo (#21, E4b)
 
 IS_FROZEN = getattr(sys, "frozen", False)   # running as a PyInstaller .exe?
@@ -753,7 +753,7 @@ def _open_mp3(path, sr: int, channels: int, bitrate_kbps: int):
     return cont, st
 
 
-class MP3Writer:
+class MP3Writer(TravaEscrita):     # feed/close/discard sob trava: captura.TravaEscrita (#17)
     """Encodes the recording to MP3 *while* it is being captured.
 
     The old path buffered every sample at 48 kHz and only encoded on stop():
@@ -781,7 +781,7 @@ class MP3Writer:
             format="fltp", layout=self._layout, rate=out_sr)
         self._pts = 0
 
-    def feed(self, mic, sys_, mic_gain=1.0, sys_gain=1.0):
+    def _feed(self, mic, sys_, mic_gain=1.0, sys_gain=1.0):
         import av
         n = min(len(mic), len(sys_))
         if n <= 0:
@@ -807,7 +807,7 @@ class MP3Writer:
         for pkt in self._stream.encode(frame):
             self._cont.mux(pkt)
 
-    def close(self):
+    def _close(self):
         """Flush resampler + encoder, close the container (this writes the Xing
         header — without it the file lies about its duration)."""
         if self._cont is None:
@@ -821,7 +821,7 @@ class MP3Writer:
             self._cont = None
         return self.path
 
-    def discard(self):
+    def _discard(self):
         """Close and delete — aborted recording or nothing captured."""
         try:
             if self._cont is not None:

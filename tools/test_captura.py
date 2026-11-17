@@ -181,5 +181,35 @@ b0 = chunks[0]
 ok(niveis and niveis[0][0] == "mic"
    and abs(niveis[0][1] - 2.0 * float(np.sqrt(np.mean(b0 ** 2)))) < 1e-3 * niveis[0][1],
    "VU: rms do bloco vezes o ganho do canal, no canal certo")
+
+# Trava do MP3 (17/11): o stop() fecha o arquivo quando o join de 3 s do codificador
+# estoura, com o feed ainda no meio. Sem a trava: assert do LAME (rc 3), falha de memoria
+# (rc 139) ou EOFError, 5 de 5 na noite de 17/11. Em processo filho, porque o assert mata.
+CORRIDA = """
+import sys, threading, time
+import numpy as np
+sys.path.insert(0, sys.argv[1]); import reco
+w = reco.MP3Writer(sys.argv[2], 48000, 16000, 2, 96)
+b = np.random.default_rng(1).standard_normal(96000).astype(np.float32) * 0.1
+erros = []
+def alimenta():
+    try:
+        for _ in range(200): w.feed(b, b)
+    except Exception as e: erros.append(repr(e))
+th = threading.Thread(target=alimenta); th.start(); time.sleep(0.3)
+try: w.close()
+except Exception as e: erros.append(repr(e))
+th.join(); print("erros", erros)
+"""
+import subprocess                                                 # noqa: E402
+import tempfile                                                   # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    for i in range(4):
+        p = subprocess.run([sys.executable, "-c", CORRIDA, str(Path(reco.__file__).parent),
+                            str(Path(tmp) / f"c{i}.mp3")], capture_output=True, text=True,
+                           timeout=180)
+        ok(p.returncode == 0 and "erros []" in p.stdout,
+           f"fechar com o feed no meio ({i + 1}/4): rc={p.returncode} {p.stdout.strip()[-60:]}")
 print(f"captura: falhas {falhas}")
 sys.exit(1 if falhas else 0)

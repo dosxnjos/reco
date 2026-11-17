@@ -25,6 +25,7 @@ Roadmap: `roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md` (Fase A) e
 hardware, WASAPI falso). Em hardware (`tools/test_gravacao_sob_carga.py`) a prova ficou
 incompleta e com o critério da carga parada reprovado: ver o passo 3 daquele roadmap.
 """
+import threading
 import time
 
 import numpy as np
@@ -33,6 +34,33 @@ CAP_BUFFER_S = 1.0          # A1: buffer de captura pedido ao WASAPI (s); 0,25 s
                             # 120-270 ms nos eventos medidos de 21/08 (roadmap do salto § 1.1)
 DRENO_TETO_S = 0.25         # A1b: teto de tempo do dreno; o stop() inteiro tem de ficar < 500 ms
 DRENO_TETO_BUFFERS = 2      # A1b: teto de quadros do dreno, em buffers inteiros
+
+
+class TravaEscrita:
+    """Base do `MP3Writer`: `feed`, `close` e `discard` sob a mesma trava (#17, 17/11).
+
+    O `stop()` espera o thread do codificador por 3 s e fecha o arquivo; sob carga o
+    codificador ainda está no meio de um `feed` (a cauda acumulada pelo buffer de 1 s do
+    A1) e os dois threads entram juntos no libmp3lame: assert em `bitstream.c` (o
+    processo morre, rc 3), falha de memória (rc 139) ou arquivo truncado. Com a trava, o
+    `close` espera o `feed` em curso e todo `feed` depois do fechamento é descartado.
+    Prova sem som: `tools/test_captura.py` (fechar com o `feed` no meio)."""
+
+    def _trava(self):
+        return self.__dict__.setdefault("_lk_escrita", threading.Lock())   # setdefault: atômico
+
+    def feed(self, *a, **k):
+        with self._trava():
+            if self._cont is not None:
+                self._feed(*a, **k)
+
+    def close(self):
+        with self._trava():
+            return self._close()
+
+    def discard(self):
+        with self._trava():
+            return self._discard()
 
 
 def _mono(data, media):
