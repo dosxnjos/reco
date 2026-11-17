@@ -223,10 +223,11 @@ MS = 1_000_000
 
 
 class Wasapi:
-    def __init__(self, entregas):
+    def __init__(self, entregas, escala=1.0):
         self.samplerate, self.channelmap, self.deviceperiod = 48000, [0], (0.01, 0.003)
         self._pending_chunk, self._is_first_frame = np.zeros(0, np.float32), True
         self.t, self.fila, self.agenda = 0, deque(), deque(sorted(entregas))
+        self.escala = escala                     # relogio da placa contra o QPC (deriva)
 
     def avanca(self, s):
         self.t += max(int(s * 1e9), 1)
@@ -234,15 +235,15 @@ class Wasapi:
     def _capture_available_frames(self):
         while self.agenda and self.agenda[0][0] <= self.t:
             _, i = self.agenda.popleft()
-            self.fila.append((np.full(PACOTE, float(i), np.float32), i * 10 * MS))
+            self.fila.append((np.full(PACOTE, float(i), np.float32), int(i * 10 * MS * self.escala)))
         return PACOTE if self.fila else 0
 
     def pacote(self, _r):
         return self.fila.popleft()
 
 
-def cenario(entregas, ate_s, parar=None):
-    w = Wasapi(entregas)
+def cenario(entregas, ate_s, parar=None, escala=1.0):
+    w = Wasapi(entregas, escala)
     rel = captura.Relogio(w, parar, pacote=w.pacote, agora=lambda: w.t, dormir=w.avanca)
     w._record_chunk = rel
     out = []
@@ -253,6 +254,12 @@ def cenario(entregas, ate_s, parar=None):
 
 def normal(i):                                   # pacote i capturado em i*10 ms, entregue 10 ms depois
     return ((i + 1) * 10 * MS, i)
+
+
+def atrasado(n, de, ate_ms):
+    """Pacotes de `de` em diante presos ate `ate_ms`; em ordem, como o WASAPI entrega."""
+    return [((i + 1) * 10 * MS, i) if i < de else (max((i + 1) * 10, ate_ms) * MS, i)
+            for i in range(n)]
 
 
 def no_lugar(x, de_s, ate_s):
@@ -266,12 +273,26 @@ def no_lugar(x, de_s, ate_s):
 x, rel = cenario([normal(i) for i in range(600)], 5.5)
 ok(rel.inventados == 0 and rel.cortados == 0 and no_lugar(x, 0, 5.4),
    f"A2 normal: nada inventado nem cortado ({rel.inventados}/{rel.cortados})")
-# 2) atraso de 1,5 s (o caso da noite): pacotes de 1,0 a 2,5 s chegam todos em 2,6 s
-ent = [normal(i) if not 100 <= i < 250 else (2600 * MS, i) for i in range(600)]
+# 2) atraso de 1,5 s (o caso da noite): pacotes de 1,0 a 2,5 s chegam todos em 2,6 s; abaixo do
+# SILENCIO_S nada se inventa, e nada se perde
+ent = atrasado(600, 100, 2600)
 x, rel = cenario(ent, 5.5)
-ok(no_lugar(x, 2.7, 5.4) and abs(len(x) - 5.5 * 48000) < 0.3 * 48000,
-   f"A2 atraso: depois do atraso cada amostra no lugar; total {len(x) / 48000:.2f} s em 5,5 s "
+ok(no_lugar(x, 0, 5.4) and rel.inventados == 0 and rel.cortados == 0,
+   f"A2 atraso de 1,5 s: tudo no lugar, nada inventado nem cortado ({rel.inventados}/{rel.cortados})")
+# 2b) atraso de 3 s (acima do SILENCIO_S): zeros inventados, e o que chega atrasado e ja foi coberto
+# por eles sai; depois do atraso, cada amostra no lugar e o total bate com o relogio
+ent3 = atrasado(800, 100, 4100)
+x, rel = cenario(ent3, 7.5)
+ok(no_lugar(x, 4.2, 7.4) and abs(len(x) - 7.5 * 48000) < 0.3 * 48000 and rel.cortados > 0,
+   f"A2 atraso de 3 s: total {len(x) / 48000:.2f} s em 7,5 s, resto no lugar "
    f"(inventados {rel.inventados}, cortados {rel.cortados})")
+# 2c) deriva de +-100 ppm entre o relogio da placa e o QPC, 10 min: nenhum corte nem enxerto
+for _esc in (1 - 1e-4, 1 + 1e-4):
+    _ent = [(int((i + 1) * 10 * MS * _esc), i) for i in range(60_500)]   # o stream segue depois dos 600 s
+    x, rel = cenario(_ent, 600.0, escala=_esc)
+    ok(rel.inventados == 0 and rel.cortados == 0,
+       f"A2 deriva {(_esc - 1) * 1e6:+.0f} ppm em 10 min: nada inventado nem cortado "
+       f"({rel.inventados}/{rel.cortados})")
 # 3) silencio de verdade (loopback mudo): nenhum pacote de 1,0 a 4,0 s
 x, rel = cenario([normal(i) for i in range(600) if not 100 <= i < 400], 5.5)
 ok(no_lugar(x, 4.1, 5.4) and not np.any(x[int(1.05 * 48000):int(3.9 * 48000)]),

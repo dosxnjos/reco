@@ -34,7 +34,8 @@ CAP_BUFFER_S = 1.0          # A1: buffer de captura pedido ao WASAPI (s); 0,25 s
                             # 120-270 ms nos eventos medidos de 21/08 (roadmap do salto § 1.1)
 DRENO_TETO_S = 0.25         # A1b: teto de tempo do dreno; o stop() inteiro tem de ficar < 500 ms
 DRENO_TETO_BUFFERS = 2      # A1b: teto de quadros do dreno, em buffers inteiros
-SILENCIO_S = 1.0            # A2: sem pacote por mais que isso, completa com zeros até o relógio
+SILENCIO_S = 2.0            # A2: sem pacote por mais que isso, completa com zeros até o relógio
+                            # (sob carga houve esperas de 1,6 s com o áudio chegando depois)
 FOLGA_S = 0.2               # A2: nunca completa os últimos 200 ms (um pacote atrasado ainda vem)
 TOLERANCIA_S = 0.02         # A2: diferença menor que isso entre posição e contagem não se corrige
 
@@ -113,6 +114,8 @@ class Relogio:
         self.t0 = agora()                               # o stream já foi iniciado no __enter__
         self.ocioso = None
         self.emitidos = 0
+        self.prox = 0           # posição (quadros desde t0, pelo QPC) que o próximo pacote deveria ter
+        self.pend = 0           # zeros inventados desde o último pacote real (ou sobra a cortar)
         self.inventados = self.cortados = 0             # quadros, para o diagnóstico
 
     def _quadros(self, ns):
@@ -125,24 +128,35 @@ class Relogio:
             return None
         self.emitidos += falta
         self.inventados += falta
+        self.pend += falta
         return np.zeros(falta * self.nch, np.float32)
 
     def _acertar(self, chunk, qpc):
-        """Põe o pacote na posição do horário dele: zeros antes se houve buraco, corte do
-        começo se os zeros inventados já cobriram esse trecho."""
+        """Compara o pacote só com o anterior (salto = horário dele − onde o anterior acabou),
+        nunca com o relógio desde o começo: a deriva lenta entre o relógio da placa e o QPC
+        (50 a 100 ppm) não dispara nada. Salto maior que os zeros já inventados = buraco real
+        (silêncio, perda): zeros do tamanho que falta. Menor = os zeros cobriram áudio que
+        chegou atrasado: corta esse tanto do começo do pacote (e do seguinte, se sobrar)."""
         nf = len(chunk) // self.nch
-        if qpc is None:
+        if qpc is None:                                 # sem horário: entra como veio
             self.emitidos += nf
+            self.pend = 0
+            self.prox = None
             return chunk
-        gap = self._quadros(qpc - self.t0) - self.emitidos
-        if abs(gap) > TOLERANCIA_S * self.sr:
-            if gap > 0:
-                chunk = np.concatenate([np.zeros(gap * self.nch, np.float32), chunk])
-                self.inventados += gap
-            else:
-                corte = min(-gap, nf)
-                chunk = chunk[corte * self.nch:]
-                self.cortados += corte
+        pos = self._quadros(qpc - self.t0)
+        salto = (pos - self.prox) if self.prox is not None else 0
+        if abs(salto) <= TOLERANCIA_S * self.sr:        # imprecisão do horário: não é buraco
+            salto = 0
+        falta = salto - self.pend                       # os zeros que inventamos têm conta exata
+        self.prox, self.pend = pos + nf, 0
+        if falta > 0:
+            chunk = np.concatenate([np.zeros(falta * self.nch, np.float32), chunk])
+            self.inventados += falta
+        elif falta < 0:
+            corte = min(-falta, nf)
+            chunk = chunk[corte * self.nch:]
+            self.cortados += corte
+            self.pend = -falta - corte                  # o que não coube neste pacote, corta no próximo
         self.emitidos += len(chunk) // self.nch
         return chunk
 
@@ -157,6 +171,7 @@ class Relogio:
                     zeros = self._inventar(0.0 if parando else FOLGA_S)
                     if zeros is None and parando:           # no Parar o record() não pode esperar
                         self.emitidos += 1
+                        self.pend += 1
                         zeros = np.zeros(self.nch, np.float32)
                     if zeros is not None:
                         self.ocioso = self.agora()
