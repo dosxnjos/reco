@@ -17,6 +17,7 @@ com 14 processos em laço:
 `correção:` a legado-020 diz que só o loopback entra nesse caminho; sob carga o mic entra também.
 
 **O que fazer:** não ler o `deficit_mic_ms` como áudio perdido. Contar reais e inventados por canal antes de concluir.
-O A1 tira a perda real (descontinuidades de 2.333 para 3); os zeros inventados são outro defeito, que fica para um
+Numa corrida `cpu`, o A1 tirou a perda real (descontinuidades de 2.333 para 3; sob `gil` o mic ainda teve 33 e o
+sistema 1.018, sem explicação provada); os zeros inventados são outro defeito, que fica para um
 conserto à parte (e, enquanto ele existir, o D1 com `--carga cpu` sai INCONCLUSIVO por construção). Números crus:
 `roadmap/2026-11-16-issues-17-21-22-34.md`, seção da noite de 16/11.
