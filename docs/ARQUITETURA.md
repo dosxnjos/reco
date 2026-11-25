@@ -118,6 +118,19 @@ Medições e alternativas descartadas:
   (regra: < 30), o `--sem-dreno` não perdeu os ≥ 200 ms previstos, e sob `gil` as 3 corridas perderam a
   gravação (2 por morte do LAME). Números crus e o que falta (só com o «pode» do Gabriel, fala sintética):
   [roadmap das issues](../roadmap/2026-11-16-issues-17-21-22-34.md), passo 3.
+  ⚠️ **GIL: outro thread Python no processo faz o gravador perder a gravação (#17, A3, 25/11/2026,
+  `captura.gil_curto`).** Cada retomada de um thread depois de uma chamada externa (cffi do WASAPI, numpy,
+  libmp3lame) espera até o intervalo de troca da GIL (5 ms por padrão); o leitor, o `_pump` e o codificador fazem
+  dezenas por pacote e não acompanham o tempo real. Medido sem som (`tools/test_captura_gil.py`, WASAPI falso em
+  tempo real, 30 s, um thread de carga em Python puro): com 5 ms, 2 ms e 1 ms o mic ficou com 9 a 13 s de zeros, o
+  codificador chegou a 10 s dos 30 e o `stop()` perdeu tudo (`NoAudioCaptured`, 3,4 s); com 0,5 ms e 0,25 ms (1 ou
+  3 threads) saiu 30,0 s, zeros ≤ 0,02 s e `stop()` em 40 a 80 ms. `ler_canal` baixa o intervalo para
+  `GIL_TROCA_S` = 0,25 ms e o `close`/`discard` do arquivo o devolve. O `Relogio` (A2) guarda, por canal,
+  `buracos` (zeros do salto de horário entre pacotes: silêncio ou o WASAPI descartou), `esperas` (zeros depois de
+  2 s sem pacote), `cortados`, `lag_max_ns` (idade do pacote quando o leitor o pegou) e os primeiros `eventos`
+  acima de 100 ms. Na ferramenta de hardware o som toca num processo à parte (`tools/toca_processo.py`): o player
+  do `soundcard` (buffer de 42 ms) no mesmo processo da carga `gil` ficava sem a GIL e dava underrun (render falso:
+  232 em 30 s, 3,2 s de silêncio), e o loopback gravava o buraco do próprio player.
   ⚠️ **A barreira sincroniza o INÍCIO dos streams, não o conteúdo** — o loopback
   entrega o primeiro bloco com um offset próprio, e como o `_pump` pareia por
   contagem de amostras, esse offset ficava gravado no arquivo (medido: +203 ms num

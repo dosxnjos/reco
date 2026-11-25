@@ -14,6 +14,10 @@ no mic, codificador atrasado e `stop()` que perde a gravacao inteira (`NoAudioCa
 negativo: o teste so vale se ela reproduz o defeito; se nao reproduzir, avisa e nao conta a favor); a
 2a usa o conserto e confere: duracao do MP3, `stop()` rapido, zeros do `Relogio`, os dois canais com o
 mesmo tamanho e o intervalo de troca devolvido ao fechar o arquivo.
+Depois, a carga parada (20 s, o thread do mic dorme 300 ms 0,1 s antes do Parar, sem carga de GIL), com
+e sem dreno: o `deficit_mic_ms` fica perto de -(a parte da parada que cai depois do Parar), e o
+`deficit_corrigido` (deficit + essa cauda) perto de 0 com dreno e >= 200 ms sem dreno (adendo 4 do
+roadmap 2026-11-16-issues-17-21-22-34).
 Usa casa falsa (nao toca ~/.reco_config.json) e so Windows (ctypes.windll).
 """
 import ctypes
@@ -88,13 +92,32 @@ def queima(parar):
         sum(i * i for i in range(5000))
 
 
-def corrida(consertado, carga=1):
-    """Grava SEG s sobre o WASAPI falso com `carga` threads disputando a GIL."""
+def parar(r):
+    """`stop()` do gravador: (ms que levou, duracao do MP3 em s ou None se a gravacao se perdeu)."""
+    ts = time.perf_counter()
+    try:
+        caminho = r.stop()
+    except reco.NoAudioCaptured:
+        caminho = None
+    ms = (time.perf_counter() - ts) * 1000
+    if caminho is None:
+        return ms, None
+    import av
+    with av.open(str(caminho)) as c:
+        return ms, c.duration / 1e6
+
+
+def corrida(consertado, carga=1, seg=None, on_level=None, sem_dreno=False, t0_ref=None):
+    """Grava `seg` (padrao SEG) s sobre o WASAPI falso com `carga` threads disputando a GIL.
+    `on_level` e `t0_ref` ([None], preenchido logo apos o start) servem a carga parada; `sem_dreno`
+    liga o controle negativo do A1b."""
     sys.setswitchinterval(0.005)
     antes = sys.getswitchinterval()
-    original = captura.gil_curto
+    original, dreno = captura.gil_curto, captura.drenar_cauda
     if not consertado:
         captura.gil_curto = lambda: None
+    if sem_dreno:
+        captura.drenar_cauda = lambda *_a, **_k: 0
     t0 = NS() + 50_000_000
     canais = {False: Wasapi(1, t0), True: Wasapi(2, t0)}
     relogios, init = [], captura.Relogio.__init__
@@ -127,29 +150,24 @@ def corrida(consertado, carga=1):
     try:
         for _ in range(carga):
             threading.Thread(target=queima, args=(fim,), daemon=True).start()
-        r.start("m", "s", on_level=None, on_error=lambda k, m: print("  [erro]", k, m),
+        r.start("m", "s", on_level=on_level, on_error=lambda k, m: print("  [erro]", k, m),
                 out_sr=16000, out_channels=2, bitrate=96, out_dir=Path(HOME) / "mp3")
-        time.sleep(SEG)
-        ts = time.perf_counter()
-        try:
-            caminho = r.stop()
-        except reco.NoAudioCaptured:
-            caminho = None
-        stop_ms = (time.perf_counter() - ts) * 1000
-        if caminho is not None:
-            import av
-            with av.open(str(caminho)) as c:
-                mp3 = c.duration / 1e6
+        if t0_ref is not None:
+            t0_ref[0] = time.perf_counter()
+        time.sleep(seg or SEG)
+        parar_s = time.perf_counter() - (t0_ref or [0.0])[0]
+        stop_ms, mp3 = parar(r)
     finally:
         fim.set()
-        captura.gil_curto = original
+        captura.gil_curto, captura.drenar_cauda = original, dreno
         captura.Relogio.__init__ = init
         reco.sc.get_microphone = sc_orig
     inv = {c: x.inventados / 48000 for c, x in relogios}
     depois = sys.getswitchinterval()
     sys.setswitchinterval(0.005)
     return {"stop_ms": stop_ms, "mp3": mp3, "inv_mic": inv.get(1), "inv_sys": inv.get(2),
-            "deficit_ms": (r.n_sys - r.n_mic) / 48, "n_mic": r.n_mic / 48000, "antes": antes, "depois": depois}
+            "deficit_ms": (r.n_sys - r.n_mic) / 48, "n_mic": r.n_mic / 48000, "antes": antes, "depois": depois,
+            "parar_s": parar_s}
 
 
 print(f"corrida 1/2: SEM o conserto (controle), {SEG:.0f} s, 1 thread disputando a GIL")
@@ -171,6 +189,24 @@ ok((c["inv_mic"] or 9) <= 0.1 and (c["inv_sys"] or 9) <= 0.1,
    f"zeros do Relogio <= 0,1 s por canal (mic {c['inv_mic']}, sys {c['inv_sys']})")
 ok(abs(c["deficit_ms"]) < 50, f"os dois canais com o mesmo tamanho ({c['deficit_ms']:+.0f} ms)")
 ok(c["depois"] == c["antes"] == 0.005, f"o intervalo de troca volta ao padrao no close ({c['depois']})")
+
+# Carga parada (adendo 4): o thread do mic dorme 300 ms comecando 0,1 s antes do Parar, sem carga de GIL.
+# O dreno entrega ao mic tudo o que o WASAPI produziu ate ele acordar, inclusive os ~0,2 s DEPOIS do
+# Parar que o sistema (cortado no Parar) nao tem: `deficit_mic_ms` fica perto de -cauda, e o
+# `deficit_corrigido` (deficit + cauda) perto de 0. Sem dreno o mic perde a parada toda (~300 ms).
+from test_gravacao_sob_carga import cauda_pos_parar_ms, nivel_com_parada  # noqa: E402
+
+corrigido = {}
+for _sem in (False, True):
+    _t0, _paradas = [None], []
+    _nivel = nivel_com_parada(20, 0.3, _t0, _paradas)
+    _c = corrida(True, carga=0, seg=20, on_level=lambda k, v, f=_nivel: f(k, v), sem_dreno=_sem, t0_ref=_t0)
+    _cauda = cauda_pos_parar_ms(_paradas, 300.0, _c["parar_s"])
+    corrigido[_sem] = _c["deficit_ms"] + _cauda
+    print(f"  parada {'SEM' if _sem else 'COM'} dreno: deficit {_c['deficit_ms']:+.0f} ms, cauda pos-Parar "
+          f"{_cauda:.0f} ms, corrigido {corrigido[_sem]:+.0f} ms, paradas {_paradas}, stop {_c['stop_ms']:.0f} ms")
+ok(abs(corrigido[False]) < 30, f"carga parada COM dreno: deficit corrigido {corrigido[False]:+.0f} ms (limite < 30)")
+ok(corrigido[True] >= 200, f"carga parada SEM dreno: o mic perde a parada ({corrigido[True]:+.0f} ms, minimo 200)")
 
 captura.gil_normal()
 ok(sys.getswitchinterval() == 0.005, "gil_normal sem gil_curto antes nao muda nada")
