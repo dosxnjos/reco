@@ -1,6 +1,9 @@
 """Roda tools/test_gravacao_sob_carga.py de uma copia e, no fim, imprime os contadores do
-captura.Relogio (A2) por canal: emitidos, inventados e cortados. Na copia sem A2 imprime
-"sem Relogio". Nada muda no codigo do Reco.
+captura.Relogio (A2) por canal: emitidos, inventados (= buraco_s de zeros de buraco real, no
+`_acertar`, + espera_s de zeros inventados apos SILENCIO_S sem pacote, no `_inventar`), cortados,
+o maior atraso de leitura de um pacote (lag_max_ms: leitor preso) e os primeiros zeros acima de
+100 ms (segundo, tipo, duracao). Copia sem esses contadores (a da 18/11) imprime so os tres
+primeiros; sem A2 imprime "sem Relogio". Nada muda no codigo do Reco.
 Uso: python diag_relogio.py <raiz da copia> <args da ferramenta...>"""
 import sys
 import threading
@@ -32,6 +35,9 @@ finally:
     if not REL:
         print("RELOGIO sem Relogio nesta copia", flush=True)
     for canal, r in REL:
+        # as 3 primeiras chaves são as da noite de 18/11 (inventados_s = buraco_s + espera_s)
         print(f"RELOGIO {canal} emitidos_s={r.emitidos / r.sr:.1f} inventados_s={r.inventados / r.sr:.2f} "
-              f"cortados_s={r.cortados / r.sr:.2f}", flush=True)
+              f"cortados_s={r.cortados / r.sr:.2f} buraco_s={r.buracos / r.sr:.2f} "
+              f"espera_s={r.esperas / r.sr:.2f} lag_max_ms={r.lag_max_ns / 1e6:.0f} "
+              f"eventos={r.eventos[:12]}", flush=True)
 sys.exit(rc if isinstance(rc, int) else 0)

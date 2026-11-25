@@ -273,12 +273,16 @@ def no_lugar(x, de_s, ate_s):
 x, rel = cenario([normal(i) for i in range(600)], 5.5)
 ok(rel.inventados == 0 and rel.cortados == 0 and no_lugar(x, 0, 5.4),
    f"A2 normal: nada inventado nem cortado ({rel.inventados}/{rel.cortados})")
+ok(rel.lag_max_ns < 30 * MS and not rel.eventos,
+   f"A2 normal: o pacote chega em {rel.lag_max_ns / MS:.1f} ms e nao ha evento de zeros")
 # 2) atraso de 1,5 s (o caso da noite): pacotes de 1,0 a 2,5 s chegam todos em 2,6 s; abaixo do
 # SILENCIO_S nada se inventa, e nada se perde
 ent = atrasado(600, 100, 2600)
 x, rel = cenario(ent, 5.5)
 ok(no_lugar(x, 0, 5.4) and rel.inventados == 0 and rel.cortados == 0,
    f"A2 atraso de 1,5 s: tudo no lugar, nada inventado nem cortado ({rel.inventados}/{rel.cortados})")
+ok(1.55e9 <= rel.lag_max_ns <= 1.7e9,       # o 1o pacote preso e o de 1,0 s, entregue em 2,6 s
+   f"A2 atraso de 1,5 s: lag_max_ms mede o leitor atrasado ({rel.lag_max_ns / MS:.0f} ms)")
 # 2b) atraso de 3 s (acima do SILENCIO_S): zeros inventados, e o que chega atrasado e ja foi coberto
 # por eles sai; depois do atraso, cada amostra no lugar e o total bate com o relogio
 ent3 = atrasado(800, 100, 4100)
@@ -286,6 +290,10 @@ x, rel = cenario(ent3, 7.5)
 ok(no_lugar(x, 4.2, 7.4) and abs(len(x) - 7.5 * 48000) < 0.3 * 48000 and rel.cortados > 0,
    f"A2 atraso de 3 s: total {len(x) / 48000:.2f} s em 7,5 s, resto no lugar "
    f"(inventados {rel.inventados}, cortados {rel.cortados})")
+ok(rel.esperas > 0 and rel.buracos == 0 and rel.inventados == rel.esperas
+   and any(e[1] == "espera" for e in rel.eventos),
+   f"A2 atraso de 3 s: os zeros sao todos de espera, nenhum de buraco ({rel.esperas}/{rel.buracos}), "
+   f"eventos {rel.eventos}")
 # 2c) deriva de +-100 ppm entre o relogio da placa e o QPC, 10 min: nenhum corte nem enxerto
 for _esc in (1 - 1e-4, 1 + 1e-4):
     _ent = [(int((i + 1) * 10 * MS * _esc), i) for i in range(60_500)]   # o stream segue depois dos 600 s
@@ -297,9 +305,16 @@ for _esc in (1 - 1e-4, 1 + 1e-4):
 x, rel = cenario([normal(i) for i in range(600) if not 100 <= i < 400], 5.5)
 ok(no_lugar(x, 4.1, 5.4) and not np.any(x[int(1.05 * 48000):int(3.9 * 48000)]),
    f"A2 silencio: zeros no buraco e o resto no lugar (inventados {rel.inventados})")
+# 3 s sem pacote: 2 s de espera viram zeros inventados (menos a folga) e o resto do buraco entra
+# como buraco quando o pacote seguinte chega; as duas partes somam o buraco inteiro
+ok(rel.esperas > 0 and rel.buracos > 0 and abs(rel.inventados - 3 * 48000) <= 0.05 * 48000
+   and rel.inventados == rel.esperas + rel.buracos,
+   f"A2 silencio: buraco de 3 s = {rel.esperas / 48000:.2f} s de espera + {rel.buracos / 48000:.2f} s de buraco")
 # 4) pacote perdido (overrun): 100 ms que nunca chegam
 x, rel = cenario([normal(i) for i in range(600) if not 100 <= i < 110], 5.5)
 ok(no_lugar(x, 1.15, 5.4), f"A2 perda: o que vem depois do buraco fica no lugar ({rel.inventados})")
+ok(rel.esperas == 0 and abs(rel.buracos - 4800) <= 48 and ("buraco", 0.1) in [(e[1], e[2]) for e in rel.eventos],
+   f"A2 perda de 100 ms: so buraco, nenhuma espera ({rel.buracos}/{rel.esperas}), eventos {rel.eventos}")
 # 5) controle: o comportamento do soundcard (zeros depois de 40 ms, sem acertar pelo horario)
 _orig = (captura.SILENCIO_S, captura.Relogio._acertar)
 captura.SILENCIO_S = 0.04

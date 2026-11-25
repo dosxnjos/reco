@@ -130,7 +130,8 @@ def autoteste():
     for th in (threading.Thread(target=_rec_mic), threading.Thread(target=_rec_sys)):
         th.start(), th.join()
     ok(cont == {"mic": 3, "sys": 1, "outro": 0}, f"contador por canal e sem dedup: {cont}")
-    falhas += autoteste_fala() + autoteste_gravar()
+    import toca_processo
+    falhas += autoteste_fala() + autoteste_gravar() + autoteste_parada() + toca_processo.autoteste()
     print(f"autoteste: falhas {falhas}")
     return 1 if falhas else 0
 
@@ -227,6 +228,17 @@ def autoteste_gravar():
     return f
 
 
+def autoteste_parada():
+    """A cauda da ultima parada do mic que cai depois do Parar (adendo 4 do roadmap)."""
+    f = 0
+    pa = [15.0, 30.0, 45.0, 59.9]
+    f += _ok(round(cauda_pos_parar_ms(pa, 300.0, 60.0)) == 200, "parada de 300 ms 0,1 s antes do Parar: 200 ms depois")
+    f += _ok(cauda_pos_parar_ms(pa, 300.0, 61.0) == 0.0, "parada que acabou antes do Parar: cauda 0")
+    f += _ok(cauda_pos_parar_ms([], 300.0, 60.0) is None and cauda_pos_parar_ms(pa, 300.0, None) is None,
+             "sem parada ou sem a hora do Parar: sem cauda (None)")
+    return f
+
+
 def barrar(a):
     """Motivo para nao rodar a corrida (None = roda). Tudo antes de qualquer dispositivo."""
     from test_gravacao_alinhada import fonte_recusada
@@ -312,7 +324,8 @@ def esperar(segundos, pastas, antes):
     return True
 
 
-def gravar(a, reco, rec, x, toca, out, pastas, antes, montar=None):
+def gravar(a, reco, rec, x, toca, out, pastas, antes, montar=None, marcas=None):
+    """`marcas` (dict, opcional) recebe `parar_s`: o instante do `stop()` em segundos desde o inicio."""
     parar, t0_ref, paradas = threading.Event(), [None], []
     on_level = (nivel_com_parada(a.segundos, a.parada_ms / 1000, t0_ref, paradas)
                 if a.carga == "parada" else None)
@@ -330,6 +343,8 @@ def gravar(a, reco, rec, x, toca, out, pastas, antes, montar=None):
         valida = esperar(a.segundos, pastas, antes)
         cpu = cpu_pct(c0, tempos_cpu())
         ts = time.perf_counter()
+        if marcas is not None:
+            marcas["parar_s"] = ts - t0_ref[0]
         try:
             path, erro = rec.stop(), None
         except Exception as e:            # NoAudioCaptured: gravacao inteira perdida (adendo 1)
@@ -359,7 +374,8 @@ def main():
     if motivo:
         print(motivo)
         return 2
-    from test_gravacao_alinhada import OUT, atraso_do_mp3, fala_para_tocar, toca
+    from test_gravacao_alinhada import OUT, atraso_do_mp3, fala_para_tocar
+    from toca_processo import toca_processo      # o player num processo a parte (25/11/2026)
 
     import reco
     pastas = [reco.default_output_dir()]
@@ -380,14 +396,26 @@ def main():
           f"{' | SEM DRENO' if a.sem_dreno else ''}")
     print(f"*** vai TOCAR som pelo alto-falante por ~{a.segundos:.0f} s ***")
     r = Contado()
-    res = gravar(a, reco, r, x, toca, OUT, pastas, antes)
+    marcas = {}
+    res = gravar(a, reco, r, x, toca_processo, OUT, pastas, antes, marcas=marcas)
     if res is None:
         print("nao iniciou")
         return 1
-    return laudo(a, reco, r, res, atraso_do_mp3, bufs, glitches)
+    return laudo(a, reco, r, res, atraso_do_mp3, bufs, glitches, marcas)
 
 
-def laudo(a, reco, r, res, atraso_do_mp3, bufs, glitches):
+def cauda_pos_parar_ms(paradas, parada_ms, parar_s):
+    """Quanto da ULTIMA parada do mic cai DEPOIS do Parar, em ms (0 se a parada acabou antes).
+    O thread do mic dorme `parada_ms` a partir de `paradas[-1]`; o Parar chega 0,1 s depois do
+    inicio dela, e o thread acorda ~0,2 s depois do Parar. O dreno (A1b) entrega ao mic tudo o
+    que o WASAPI produziu ate ali, inclusive esses ~0,2 s que o sistema (cortado no Parar) nao
+    tem: `deficit_mic_ms` fica perto de -cauda, nao de 0. Sem dreno o mic perde a parada toda."""
+    if not paradas or parar_s is None:
+        return None
+    return max(0.0, (paradas[-1] + parada_ms / 1000.0 - parar_s) * 1000.0)
+
+
+def laudo(a, reco, r, res, atraso_do_mp3, bufs, glitches, marcas=None):
     path, cpu, stop_ms, valida, paradas, erro = res
     if path is None:                                          # adendo (1): conta como falha
         print(f"D1 carga={a.carga} motor=python cpu_medio={cpu:.0f} glitches="
@@ -407,11 +435,15 @@ def laudo(a, reco, r, res, atraso_do_mp3, bufs, glitches):
         print(f"paradas do mic em (s): {paradas}")
     if not a.guardar:
         path.unlink(missing_ok=True)
+    cauda = (cauda_pos_parar_ms(paradas, a.parada_ms, (marcas or {}).get("parar_s"))
+             if a.carga == "parada" else None)
+    extra = (f"cauda_pos_parar_ms={cauda:.0f} deficit_corrigido_ms={deficit + cauda:+.0f} "
+             if cauda is not None else "")
     print(f"D1 carga={a.carga} motor=python cpu_medio={cpu:.0f} "
           f"pior_ms={pior:+.0f} seg_acima_50ms={acima_s:.0f} "
           f"maior_trecho_acima_50ms_s={maior_s:.0f} "
           f"glitches={glitches['mic'] + glitches['sys']} glitch_mic={glitches['mic']} "
-          f"glitch_sys={glitches['sys']} deficit_mic_ms={deficit:+.0f} "
+          f"glitch_sys={glitches['sys']} deficit_mic_ms={deficit:+.0f} {extra}"
           f"janelas_conf={len(conf)}/{len(todas)} buf={bufs.get('mic', 'na')}/"
           f"{bufs.get('sys', 'na')} stop_ms={stop_ms:.0f} "
           f"dreno={'nao' if a.sem_dreno else 'sim'} valida={'sim' if valida else 'nao'} "

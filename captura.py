@@ -20,17 +20,30 @@ condicionado a `GetNextPacketSize > 0`, com teto de tempo e de quadros, porque o
 segue rodando) e devolve a sobra do `record()`. Não usa `record(numframes=None)` com o
 buffer vazio: ali o `soundcard` espera ~40 ms e fabrica zeros pelo relógio (legado-020).
 
+A3. GIL (25/11/2026, sem som). Com outro thread Python disputando a GIL no mesmo processo, cada
+retomada de um thread depois de uma chamada externa (cffi do WASAPI, numpy, libmp3lame) espera até
+o intervalo de troca (5 ms); o leitor, o `_pump` e o codificador fazem dezenas por pacote e deixam
+de acompanhar o tempo real. Medido com o `DualRecorder` inteiro sobre um WASAPI falso em tempo real e
+um thread em trabalho puro (30 s): com 5 ms e com 2 ms o mic ficou com 9 s de zeros, o codificador
+chegou a 10 s dos 30 e o `stop()` perdeu a gravação inteira (`NoAudioCaptured`, 3,4 s); com 1 ms o
+mesmo; com 0,5 ms e com 0,25 ms (1 ou 3 threads de carga) saiu 30,0 s, zeros ≤ 0,02 s, `stop()` em
+40 a 60 ms. `gil_curto()` baixa o intervalo para `GIL_TROCA_S` quando o primeiro leitor começa e
+`gil_normal()` o devolve quando o arquivo fecha (`close`/`discard`), depois do último `_pump`.
+Prova: `tools/test_captura_gil.py`.
+
 Roadmap: `roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md` (Fase A) e
 `roadmap/2026-11-16-issues-17-21-22-34.md` (passo 3). Prova: `tools/test_captura.py` (sem
 hardware, WASAPI falso). Em hardware (`tools/test_gravacao_sob_carga.py`) a prova ficou
 incompleta e com o critério da carga parada reprovado: ver o passo 3 daquele roadmap.
 """
+import sys
 import threading
 import time
 
 import numpy as np
 
-CAP_BUFFER_S = 1.0          # A1: buffer de captura pedido ao WASAPI (s); 0,25 s ainda perdia
+GIL_TROCA_S = 0.00025       # A3: intervalo de troca da GIL durante a sessão (padrão do Python: 5 ms)
+CAP_BUFFER_S = 1.0         # A1: buffer de captura pedido ao WASAPI (s); 0,25 s ainda perdia
                             # 120-270 ms nos eventos medidos de 21/08 (roadmap do salto § 1.1)
 DRENO_TETO_S = 0.25         # A1b: teto de tempo do dreno; o stop() inteiro tem de ficar < 500 ms
 DRENO_TETO_BUFFERS = 2      # A1b: teto de quadros do dreno, em buffers inteiros
@@ -38,6 +51,27 @@ SILENCIO_S = 2.0            # A2: sem pacote por mais que isso, completa com zer
                             # (sob carga houve esperas de 1,6 s com o áudio chegando depois)
 FOLGA_S = 0.2               # A2: nunca completa os últimos 200 ms (um pacote atrasado ainda vem)
 TOLERANCIA_S = 0.02         # A2: diferença menor que isso entre posição e contagem não se corrige
+
+
+_gil = {"antes": None}
+_gil_lk = threading.Lock()
+
+
+def gil_curto():
+    """A3: baixa o intervalo de troca da GIL para `GIL_TROCA_S`. Idempotente: guarda o valor de
+    antes só na primeira chamada."""
+    with _gil_lk:
+        if _gil["antes"] is None:
+            _gil["antes"] = sys.getswitchinterval()
+            sys.setswitchinterval(GIL_TROCA_S)
+
+
+def gil_normal():
+    """A3: devolve o intervalo de antes. Idempotente: sem `gil_curto()` antes, não faz nada."""
+    with _gil_lk:
+        if _gil["antes"] is not None:
+            sys.setswitchinterval(_gil["antes"])
+            _gil["antes"] = None
 
 
 class TravaEscrita:
@@ -59,12 +93,18 @@ class TravaEscrita:
                 self._feed(*a, **k)
 
     def close(self):
-        with self._trava():
-            return self._close()
+        try:
+            with self._trava():
+                return self._close()
+        finally:
+            gil_normal()                                # o arquivo fechou: a sessão acabou (A3)
 
     def discard(self):
-        with self._trava():
-            return self._discard()
+        try:
+            with self._trava():
+                return self._discard()
+        finally:
+            gil_normal()
 
 
 def _pacote(r):
@@ -116,7 +156,23 @@ class Relogio:
         self.emitidos = 0
         self.prox = 0           # posição (quadros desde t0, pelo QPC) que o próximo pacote deveria ter
         self.pend = 0           # zeros inventados desde o último pacote real (ou sobra a cortar)
-        self.inventados = self.cortados = 0             # quadros, para o diagnóstico
+        # Diagnóstico, em quadros. `buracos`: zeros de buraco real, o salto do horário entre dois
+        # pacotes (`_acertar`: silêncio do loopback ou áudio que o WASAPI descartou). `esperas`:
+        # zeros inventados porque não veio pacote por `SILENCIO_S` (`_inventar`). `cortados`:
+        # áudio real que chegou depois de os zeros já o terem coberto.
+        self.buracos = self.esperas = self.cortados = 0
+        self.lag_max_ns = 0     # maior idade de um pacote quando o leitor o pegou (QPC): leitor preso
+        self.eventos = []       # (segundo, tipo, duração em s) de cada zero acima de 100 ms, até 50
+
+    @property
+    def inventados(self):
+        """Todos os zeros que não vieram do dispositivo (a soma de antes da separação)."""
+        return self.buracos + self.esperas
+
+    def _evento(self, quadros, tipo):
+        if quadros >= int(0.1 * self.sr) and len(self.eventos) < 50:
+            self.eventos.append((round((self.agora() - self.t0) / 1e9, 1), tipo,
+                                 round(quadros / self.sr, 2)))
 
     def _quadros(self, ns):
         return int(round(ns / 1e9 * self.sr))
@@ -127,7 +183,8 @@ class Relogio:
         if falta <= 0:
             return None
         self.emitidos += falta
-        self.inventados += falta
+        self.esperas += falta
+        self._evento(falta, "espera")
         self.pend += falta
         return np.zeros(falta * self.nch, np.float32)
 
@@ -143,6 +200,7 @@ class Relogio:
             self.pend = 0
             self.prox = None
             return chunk
+        self.lag_max_ns = max(self.lag_max_ns, self.agora() - qpc)
         pos = self._quadros(qpc - self.t0)
         salto = (pos - self.prox) if self.prox is not None else 0
         if abs(salto) <= TOLERANCIA_S * self.sr:        # imprecisão do horário: não é buraco
@@ -151,7 +209,8 @@ class Relogio:
         self.prox, self.pend = pos + nf, 0
         if falta > 0:
             chunk = np.concatenate([np.zeros(falta * self.nch, np.float32), chunk])
-            self.inventados += falta
+            self.buracos += falta
+            self._evento(falta, "buraco")
         elif falta < 0:
             corte = min(-falta, nf)
             chunk = chunk[corte * self.nch:]
@@ -225,6 +284,7 @@ def ler_canal(r, numframes, parar, pausa, chunks, lock, nivel, media=False, sr=4
         if arr.size:
             nivel(float(np.sqrt(np.mean(arr ** 2))))
 
+    gil_curto()                                         # A3: devolvido no close/discard do arquivo
     if hasattr(r, "deviceperiod") and hasattr(r, "_capture_available_frames"):
         r._record_chunk = Relogio(r, parar)             # A2: contagem presa ao horário do pacote
     while not parar.is_set():
