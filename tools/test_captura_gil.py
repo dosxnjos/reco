@@ -196,7 +196,38 @@ ok(c["depois"] == c["antes"] == 0.005, f"o intervalo de troca volta ao padrao no
 # O dreno entrega ao mic tudo o que o WASAPI produziu ate ele acordar, inclusive os ~0,2 s DEPOIS do
 # Parar que o sistema (cortado no Parar) nao tem: `deficit_mic_ms` fica perto de -cauda, e o
 # `deficit_corrigido` (deficit + cauda) perto de 0. Sem dreno o mic perde a parada toda (~300 ms).
-from test_gravacao_sob_carga import cauda_pos_parar_ms, nivel_com_parada  # noqa: E402
+from test_gravacao_sob_carga import cauda_pos_parar_ms, montar_carga, nivel_com_parada  # noqa: E402
+
+# Carga `cpu` da noite (25/11, 2a): 14 processos soltos + 1 preso a cada nucleo que o Windows deixa parado, contra
+# a de antes (so os 14 soltos). Sem som, o gravador inteiro sobre o WASAPI falso, 20 s cada. SO COMPARA (o falso
+# em tempo real sob 14 processos de carga e ruidoso de dia: a mesma carga de antes deu `stop()` de 9 s aqui contra
+# ~0,45 s no hardware); so a gravacao perdida inteira ou 2 s a mais de zeros que a carga de antes contam como falha.
+# Presa a TODOS os nucleos a carga tirou o tempo do gravador (8 a 9 s de zeros): por isso nao e a escolhida.
+def _carga_cpu_livre(_c, _p):
+    import subprocess
+    ps = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(os.cpu_count() or 1)]
+    def desliga():
+        for p in ps:
+            p.kill()
+        for p in ps:
+            p.wait(timeout=10)
+    return desliga
+
+
+_cs = {}
+for _nome, _montar in (("antes (14 soltos)", _carga_cpu_livre), ("agora (+ presos nos parados)", montar_carga)):
+    print(f"corrida 3: COM o conserto, carga cpu {_nome}, 20 s")
+    _desliga = _montar("cpu", threading.Event())
+    try:
+        time.sleep(2.0)
+        _cs[_nome] = corrida(True, carga=0, seg=20)
+    finally:
+        _desliga()
+    print("  ", {k: (round(v, 3) if isinstance(v, float) else v) for k, v in _cs[_nome].items()})
+_a, _b = _cs["antes (14 soltos)"], _cs["agora (+ presos nos parados)"]
+ok(_b["mp3"] is not None, "carga cpu nova: a gravacao nao se perde")
+_za, _zb = (_a["inv_mic"] or 0) + (_a["inv_sys"] or 0), (_b["inv_mic"] or 0) + (_b["inv_sys"] or 0)
+ok(_zb <= _za + 2.0, f"carga cpu nova: zeros do Relogio (mic+sys) {_zb:.2f} s contra {_za:.2f} s da carga de antes (+2 s de folga)")
 
 corrigido = {}
 for _sem in (False, True):

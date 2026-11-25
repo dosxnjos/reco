@@ -1,6 +1,6 @@
 """Gera o sinal sintetico da noite do #17 (ruido em silabas, pausas de 20 a 120 ms, semente 23), 400 s a 48 kHz.
 Mesmo arquivo da noite de 18/11 (escolhido em 17/11 23:07: 11/11 janelas contra 10/11 do `sintetica`).
-Uso: python -I gera_sinal.py <saida.wav>"""
+Uso: python gera_sinal.py <saida.wav>   (SEM -I: o scipy mora no site do usuario e o modo isolado nao o acha; 25/11)"""
 import sys
 
 import numpy as np

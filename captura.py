@@ -127,6 +127,7 @@ def _pacote(r):
     if r._is_first_frame:                               # o 1º pacote sempre vem marcado
         flags &= ~0x1
         r._is_first_frame = False
+    r._descontinuo = bool(flags & 0x1)                  # o `Relogio` anota hora e salto (diagnostico)
     if flags & 0x1:                                     # DATA_DISCONTINUITY: o mesmo aviso do soundcard
         import warnings
         warnings.warn("data discontinuity in recording", mf.SoundcardRuntimeWarning, stacklevel=2)
@@ -163,6 +164,10 @@ class Relogio:
         self.buracos = self.esperas = self.cortados = 0
         self.lag_max_ns = 0     # maior idade de um pacote quando o leitor o pegou (QPC): leitor preso
         self.eventos = []       # (segundo, tipo, duração em s) de cada zero acima de 100 ms, até 50
+        # Diagnóstico dos avisos de descontinuidade (o `glitches` de `test_gravacao_sob_carga.py` conta o
+        # aviso, não zeros): `n_descont` pacotes marcados DATA_DISCONTINUITY e, dos primeiros 50, (segundo,
+        # quadros do pacote, salto em ms que o `Relogio` viu nele: >0 buraco, <0 corte, 0 marca sem buraco).
+        self.n_descont, self.descont, self.ult_falta = 0, [], 0
 
     @property
     def inventados(self):
@@ -195,6 +200,7 @@ class Relogio:
         (silêncio, perda): zeros do tamanho que falta. Menor = os zeros cobriram áudio que
         chegou atrasado: corta esse tanto do começo do pacote (e do seguinte, se sobrar)."""
         nf = len(chunk) // self.nch
+        self.ult_falta = 0
         if qpc is None:                                 # sem horário: entra como veio
             self.emitidos += nf
             self.pend = 0
@@ -206,6 +212,7 @@ class Relogio:
         if abs(salto) <= TOLERANCIA_S * self.sr:        # imprecisão do horário: não é buraco
             salto = 0
         falta = salto - self.pend                       # os zeros que inventamos têm conta exata
+        self.ult_falta = falta
         self.prox, self.pend = pos + nf, 0
         if falta > 0:
             chunk = np.concatenate([np.zeros(falta * self.nch, np.float32), chunk])
@@ -238,9 +245,19 @@ class Relogio:
                         return zeros
                 continue
             self.ocioso = None
-            chunk = self._acertar(*self.pacote(self.r))
+            bruto, qpc = self.pacote(self.r)
+            chunk = self._acertar(bruto, qpc)
+            if getattr(self.r, "_descontinuo", False):
+                self._descontinuidade(len(bruto) // self.nch)
             if len(chunk):
                 return chunk
+
+    def _descontinuidade(self, quadros):
+        """Anota o pacote que veio marcado DATA_DISCONTINUITY (diagnóstico, sem critério)."""
+        self.n_descont += 1
+        if len(self.descont) < 50:
+            self.descont.append((round((self.agora() - self.t0) / 1e9, 1), quadros,
+                                 round(self.ult_falta / self.sr * 1000)))
 
 
 def _mono(data, media):

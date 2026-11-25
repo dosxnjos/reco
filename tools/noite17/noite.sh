@@ -2,8 +2,10 @@
 # Noite do #17: regra F5-D9 inteira, base x depois, so som sintetico (o mesmo roteiro da noite de 18/11).
 # Uso: noite.sh <pasta de trabalho> <fase> [fala] [HHMM limite]
 #   pasta: tem base/ e dep/ (git archive), base.commit, dep.commit e diag_relogio.py; o log vai em noite.log
-#   fase = sinal | rodadas ; fala = wav sintetico (gera_sinal.py) ; limite = nenhuma corrida comeca depois (padrao 0540)
+#   fase = sinal | rodadas | repouso ; fala = wav sintetico (gera_sinal.py) ; limite = nenhuma corrida comeca depois (padrao 0540)
 # Para sozinho: no limite, se o app estiver gravando (a propria ferramenta recusa ou aborta) e mata carga que sobrar.
+# Nenhuma corrida comeca antes das 04h00 (a autorizacao e a janela das 04h00 as 06h00); a fase `repouso` roda as duas
+# provas de repouso (test_gravacao_real.py 30 e test_gravacao_alinhada.py 50, so sintetico) dentro da janela.
 S="$1"
 FASE="$2"
 FALA="${3:-sintetica}"
@@ -14,13 +16,35 @@ sobra() {   # mata carga que sobrou; conta pela linha de comando (python.exe com
   powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { \$_.CommandLine -match 'while True|toca_processo' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force; \$_.ProcessId }" | wc -l
 }
 
-passou_da_hora() {   # nenhuma corrida comeca do limite ate 12:00
-  h=$(date +%H%M); [ "$h" -ge "$LIMITE" ] && [ "$h" -lt 1200 ]
+case "$LIMITE" in [0-9][0-9][0-9][0-9]) ;; *) echo "limite invalido ($LIMITE): use HHMM, ex. 0540"; exit 2;; esac
+
+dentro_da_janela() {   # som so das 04h00 as 06h00 (a autorizacao do Gabriel) e nenhuma corrida comeca depois do limite
+  local h; h=$(date +%H%M)
+  [ "$h" -ge 0400 ] && [ "$h" -lt 0600 ] && [ "$h" -lt "$LIMITE" ]
 }
 
-corrida() {   # corrida <base|dep> <segundos> <args...>
+corrida() {   # corrida <base|dep> <segundos> <args...>; `--carga cpu` com cpu_medio < 90 refaz UMA vez (regra F5-D9)
+  local antes; antes=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+  corrida_uma "$@"; local rc=$?
+  if [ "$rc" -eq 0 ]; then
+    case " $* " in *" --carga cpu "*)
+      local m   # so as linhas desta corrida: uma corrida que quebrou sem D1 nao herda o numero da anterior
+      m=$(tail -n +$((antes + 1)) "$LOG" | grep -o 'D1 carga=cpu motor=python cpu_medio=[0-9]*' | tail -n 1)
+      m=${m##*=}
+      if [ -n "$m" ] && [ "$m" -lt 90 ]; then
+        echo "REFAZ: cpu_medio=$m abaixo de 90; a regra F5-D9 manda refazer a corrida uma vez (as duas linhas ficam)" >> "$LOG"
+        corrida_uma "$@"; rc=$?
+      fi;;
+    esac
+  fi
+  return $rc
+}
+
+corrida_uma() {   # corrida_uma <base|dep> <segundos> <args...>
   local copia="$1"; shift
-  if passou_da_hora; then echo "PARADA: passou de $LIMITE, corrida nao comeca" >> "$LOG"; return 99; fi
+  if ! dentro_da_janela; then
+    echo "PARADA: fora da janela (04h00 ate $LIMITE, antes das 06h00; agora $(date +%H%M)): corrida nao comeca" >> "$LOG"; return 99
+  fi
   echo "### $(date +%H:%M:%S) $copia $*" >> "$LOG"
   (cd "$S/$copia" && python "$S/diag_relogio.py" "$S/$copia" "$@" --fala "$FALA" --pode-tocar >> "$LOG" 2>&1)
   local rc=$?
@@ -45,10 +69,38 @@ rodada() {   # rodada <base|dep>
   echo "fim=$(date +%H:%M:%S)" >> "$LOG"
 }
 
+repouso() {   # as duas provas de repouso, na copia `dep`, so dentro da janela (nenhuma comeca depois das 05h50)
+  # O que cada uma toca (lido em 25/11): `test_gravacao_real.py 30` grava pelo mic e pelo loopback SEM tocar
+  # nada (MP3 em tools/ da copia, apagado no fim); `test_gravacao_alinhada.py 50 sintetica --pode-tocar` toca o
+  # sinal sintetico (nunca arquivo, nunca Documents/Reco) e apaga o MP3. Nenhuma tem a trava de horario nem a do app
+  # gravando da ferramenta de carga: aqui vai a das 04h00 as 05h50 e a de Documents/Reco sem mudanca em 5 min (so a data).
+  local h; h=$(date +%H%M)
+  if [ "$h" -lt 0400 ] || [ "$h" -ge 0550 ]; then
+    echo "PARADA: repouso fora da janela das 04h00 as 05h50 (agora $h)" >> "$LOG"; return 97
+  fi
+  reco_mexeu() { [ -n "$(find "$HOME/Documents/Reco" -maxdepth 1 -type f -mmin -5 2>/dev/null | head -n 1)" ]; }
+  if reco_mexeu; then
+    echo "PARADA: algo mudou em Documents/Reco nos ultimos 5 min (o app gravando?): repouso nao roda" >> "$LOG"; return 98
+  fi
+  echo "### $(date +%H:%M:%S) dep repouso: test_gravacao_real.py 30" >> "$LOG"
+  (cd "$S/dep" && timeout 180 python tools/test_gravacao_real.py 30 >> "$LOG" 2>&1)
+  echo "rc=$? sobras_mortas=$(sobra)" >> "$LOG"
+  if [ "$(date +%H%M)" -ge 0555 ]; then echo "PARADA: passou de 05h55, alinhada nao comeca" >> "$LOG"; return 99; fi
+  if reco_mexeu; then
+    echo "PARADA: Documents/Reco mudou durante a 1a prova (o app gravando?): alinhada nao roda" >> "$LOG"; return 98
+  fi
+  echo "### $(date +%H:%M:%S) dep repouso: test_gravacao_alinhada.py 50 sintetica" >> "$LOG"
+  (cd "$S/dep" && timeout 240 python tools/test_gravacao_alinhada.py 50 sintetica --pode-tocar >> "$LOG" 2>&1)
+  echo "rc=$? sobras_mortas=$(sobra)" >> "$LOG"
+}
+
 if [ "$FASE" = sinal ]; then
   corrida dep 60 --carga nenhuma
   echo "SINAL FIM" >> "$LOG"
 elif [ "$FASE" = rodadas ]; then
   rodada base && rodada dep
   echo "NOITE FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"
+elif [ "$FASE" = repouso ]; then
+  repouso
+  echo "REPOUSO FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"
 fi

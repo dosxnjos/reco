@@ -242,8 +242,18 @@ class Wasapi:
         return self.fila.popleft()
 
 
-def cenario(entregas, ate_s, parar=None, escala=1.0):
-    w = Wasapi(entregas, escala)
+class WasapiMarcado(Wasapi):
+    """Como o `_pacote` real: a cada pacote diz se veio com a marca DATA_DISCONTINUITY (`_descontinuo`)."""
+    marcas = ()
+
+    def pacote(self, r):
+        chunk, qpc = super().pacote(r)
+        self._descontinuo = int(chunk[0]) in self.marcas
+        return chunk, qpc
+
+
+def cenario(entregas, ate_s, parar=None, escala=1.0, classe=Wasapi):
+    w = classe(entregas, escala)
     rel = captura.Relogio(w, parar, pacote=w.pacote, agora=lambda: w.t, dormir=w.avanca)
     w._record_chunk = rel
     out = []
@@ -330,5 +340,20 @@ rel = captura.Relogio(w, _p, pacote=w.pacote, agora=lambda: w.t, dormir=w.avanca
 w._record_chunk = rel
 _mf._Recorder.record(w, 1024)
 ok(w.t < 0.1e9, f"A2 parar: record() volta em {w.t / 1e6:.1f} ms simulados com o canal mudo")
+# 7) avisos de descontinuidade (diagnostico do `glitches`, 25/11): o Relogio anota hora, tamanho do pacote e
+# o salto que viu nele. Marca no pacote 30 (sem buraco) e no 110 (o primeiro depois dos 100 ms que nao vieram):
+# a 1a e uma marca sem buraco, a 2a vem com um buraco de 100 ms; sem marca nenhuma, nada se anota.
+WasapiMarcado.marcas = {30, 110}
+x, rel = cenario([normal(i) for i in range(600) if not 100 <= i < 110], 5.5, classe=WasapiMarcado)
+ok(rel.n_descont == 2 and len(rel.descont) == 2, f"A2 avisos: 2 marcas anotadas ({rel.n_descont}): {rel.descont}")
+ok(rel.descont[0][1] == PACOTE and rel.descont[0][2] == 0 and abs(rel.descont[0][0] - 0.3) <= 0.1,
+   f"A2 avisos: marca em 0,3 s sem buraco (hora, quadros, salto): {rel.descont[0]}")
+ok(abs(rel.descont[1][2] - 100) <= 2 and abs(rel.descont[1][0] - 1.1) <= 0.1,
+   f"A2 avisos: a marca depois da perda de 100 ms traz o salto de ~100 ms: {rel.descont[1]}")
+WasapiMarcado.marcas = ()
+x, rel = cenario([normal(i) for i in range(600)], 5.5, classe=WasapiMarcado)
+ok(rel.n_descont == 0 and not rel.descont, "A2 avisos: sem marca nenhuma, nada anotado")
+x, rel = cenario([normal(i) for i in range(600)], 5.5)
+ok(rel.n_descont == 0, "A2 avisos: WASAPI sem o atributo (fake antigo) nao quebra o Relogio")
 print(f"captura: falhas {falhas}")
 sys.exit(1 if falhas else 0)

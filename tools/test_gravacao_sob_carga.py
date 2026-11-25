@@ -15,7 +15,12 @@ desliga em `finally`; `stop()` que levanta (NoAudioCaptured) vira linha D1 com
 `valida=nao erro=<tipo> GATE=FALHOU`. Morte do LAME (assert em C) mata o processo:
 ai nem o `finally` roda, e o roteiro mata a carga que sobrar.
 
-Cargas: `cpu` = N processos `python -c "while True: pass"` (N = nucleos logicos); `gil` =
+O som toca num processo a parte, aberto ANTES do `start()` do gravador (`toca_processo.Player`: toca zeros
+ate o `go`, que vai logo depois do `start()`): nascendo depois, o canal do sistema saia com 0,15 a 1,03 s de
+zeros no comeco (25/11).
+
+Cargas: `cpu` = N processos `python -c "while True: pass"` (N = nucleos logicos) mais um preso a cada nucleo
+que o Windows deixa parado (hibrido: os de baixo consumo; sem eles a carga nao passava de 85%); `gil` =
 um thread Python no mesmo processo em trabalho puro (a disputa de GIL do modo ao vivo);
 `parada` = o thread do MIC dorme `--parada-ms` a cada 15 s (pelo callback de nivel, que
 roda nele) e 0,1 s antes do Parar: o que o buffer de 22 ms nao aguenta e o de 1 s aguenta
@@ -31,8 +36,7 @@ nos ultimos 30 s (o app gravando) e aborta (`valida=nao`) se algum mudar no meio
 o MP3 no fim (`--guardar` mantem, em temp/). Sem emoji: o console daqui e cp1252.
 """
 import argparse
-import ctypes
-import os, subprocess, sys
+import sys
 import threading
 import time
 import warnings
@@ -41,6 +45,8 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tools"))
+
+from carga_cpu import cpu_pct, montar_carga, tempos_cpu  # noqa: E402,F401  (a carga mora la; `import` por quem usa esta ferramenta)
 
 JAN_S = 5.0
 LIM_MS = 50.0
@@ -85,17 +91,6 @@ def instalar_contador(categoria):
     return cont
 
 
-def tempos_cpu():
-    ft = [ctypes.c_ulonglong() for _ in range(3)]          # idle, kernel, user
-    ctypes.windll.kernel32.GetSystemTimes(*[ctypes.byref(x) for x in ft])
-    return [x.value for x in ft]
-
-
-def cpu_pct(antes, depois):
-    idle, kern, user = (b - a for a, b in zip(antes, depois, strict=True))
-    return 100.0 * (1.0 - idle / (kern + user)) if kern + user else 0.0
-
-
 def estado_pasta(pastas):
     """nome -> (tamanho, mtime) dos MP3 das pastas do app (so leitura)."""
     return {str(f): (f.stat().st_size, f.stat().st_mtime)
@@ -131,7 +126,9 @@ def autoteste():
         th.start(), th.join()
     ok(cont == {"mic": 3, "sys": 1, "outro": 0}, f"contador por canal e sem dedup: {cont}")
     import toca_processo
-    falhas += autoteste_fala() + autoteste_gravar() + autoteste_parada() + toca_processo.autoteste()
+    import carga_cpu
+    falhas += (autoteste_fala() + autoteste_gravar() + autoteste_parada() + carga_cpu.autoteste()
+               + toca_processo.autoteste())
     print(f"autoteste: falhas {falhas}")
     return 1 if falhas else 0
 
@@ -194,6 +191,8 @@ def autoteste_gravar():
     reco_falso = types.SimpleNamespace(default_mic_id=lambda: "m", default_speaker_id=lambda: "s",
                                        OUT_SR=16000, OUT_CH=2, MP3_BR=96)
 
+    ordem = []
+
     class RecFalso:
         recording = True
 
@@ -201,20 +200,34 @@ def autoteste_gravar():
             self.erro = erro
 
         def start(self, *a, **k):
-            pass
+            ordem.append("start")
 
         def stop(self):
+            ordem.append("stop")
             if self.erro:
                 raise self.erro("gravacao perdida")
             return Path("x.mp3")
+
+    class PlayerFalso:
+        def __init__(self, _x, _parar):
+            ordem.append("abre")
+
+        def go(self):
+            ordem.append("go")
+
+        def fechar(self):
+            ordem.append("fecha")
     a = argparse.Namespace(segundos=0.1, parada_ms=300.0, carga="falsa")
     montar = lambda _c, _p: lambda: desligou.append(1)
     for erro in (RuntimeError, None):
         desligou.clear()
-        res = gravar(a, reco_falso, RecFalso(erro), None, lambda _x, _p: None, None, [], {}, montar)
+        ordem.clear()
+        res = gravar(a, reco_falso, RecFalso(erro), None, PlayerFalso, None, [], {}, montar)
         esperado = "RuntimeError" if erro else None
         f += _ok(desligou == [1] and res[-1] == esperado and (res[0] is None) == bool(erro),
                  f"stop() {'levanta' if erro else 'normal'}: carga desligada {len(desligou)}x, erro={res[-1]}")
+        f += _ok(ordem == ["abre", "start", "go", "stop", "fecha"],
+                 f"o player abre ANTES do start, o go vem logo depois e o filho fecha no fim: {ordem}")
     import contextlib
     import io
     buf = io.StringIO()
@@ -247,28 +260,6 @@ def barrar(a):
                 "Gabriel na hora, e entao --pode-tocar")
     motivo = fonte_recusada(a.fala)
     return f"--fala: {motivo}" if motivo else None
-
-
-def montar_carga(carga, parar):
-    """Liga a carga e devolve a funcao que a desliga."""
-    if carga == "cpu":
-        procs = [subprocess.Popen([sys.executable, "-c", "while True: pass"])
-                 for _ in range(os.cpu_count() or 1)]
-
-        def desliga():
-            for p in procs:
-                p.kill()
-            for p in procs:
-                p.wait(timeout=10)
-        return desliga
-    if carga == "gil":
-        def queima():
-            while not parar.is_set():
-                sum(i * i for i in range(5000))
-        th = threading.Thread(target=queima, daemon=True)
-        th.start()
-        return lambda: th.join(timeout=5)
-    return lambda: None
 
 
 def nivel_com_parada(secs, parada_s, t0_ref, paradas):
@@ -324,20 +315,26 @@ def esperar(segundos, pastas, antes):
     return True
 
 
-def gravar(a, reco, rec, x, toca, out, pastas, antes, montar=None, marcas=None):
-    """`marcas` (dict, opcional) recebe `parar_s`: o instante do `stop()` em segundos desde o inicio."""
+def gravar(a, reco, rec, x, abrir, out, pastas, antes, montar=None, marcas=None):
+    """`abrir(x, parar)` devolve o player (`.go()`, `.fechar()`), aberto e pronto ANTES do `start()` (25/11:
+    nascendo depois, o loopback so recebia som 0,15 a 1,03 s depois do inicio); o `go` vai logo apos o `start()`.
+    `marcas` (dict, opcional) recebe `parar_s`: o instante do `stop()` em segundos desde o inicio."""
     parar, t0_ref, paradas = threading.Event(), [None], []
     on_level = (nivel_com_parada(a.segundos, a.parada_ms / 1000, t0_ref, paradas)
                 if a.carga == "parada" else None)
     desliga = (montar or montar_carga)(a.carga, parar)
+    player = None
     try:                                                      # carga e som param mesmo se algo levantar
+        player = abrir(x, parar) if abrir else None           # sob a carga: ela ja pesa no spawn do filho
         time.sleep(2.0 if a.carga == "cpu" else 0.0)          # a carga pega antes de gravar
         rec.start(reco.default_mic_id(), reco.default_speaker_id(), on_level=on_level,
                   on_error=lambda k, m: print(f"  [erro {k}] {m}"), out_sr=reco.OUT_SR,
                   out_channels=reco.OUT_CH, bitrate=reco.MP3_BR, out_dir=out)
         if not rec.recording:
             return None
-        threading.Thread(target=toca, args=(x, parar), daemon=True).start()
+        if player is not None:
+            if not player.go():
+                print("[toca] o go nao chegou ao filho (morreu ou nao estava pronto): SEM SOM nesta corrida", flush=True)
         c0 = tempos_cpu()
         t0_ref[0] = time.perf_counter()
         valida = esperar(a.segundos, pastas, antes)
@@ -353,7 +350,11 @@ def gravar(a, reco, rec, x, toca, out, pastas, antes, montar=None, marcas=None):
         return path, cpu, stop_ms, valida and estado_pasta(pastas) == antes, paradas, erro
     finally:
         parar.set()
-        desliga()
+        try:
+            if player is not None:
+                player.fechar()
+        finally:
+            desliga()
 
 
 def main():
@@ -375,7 +376,7 @@ def main():
         print(motivo)
         return 2
     from test_gravacao_alinhada import OUT, atraso_do_mp3, fala_para_tocar
-    from toca_processo import toca_processo      # o player num processo a parte (25/11/2026)
+    from toca_processo import Player             # o player num processo a parte, aberto antes do start (25/11/2026)
 
     import reco
     pastas = [reco.default_output_dir()]
@@ -397,7 +398,7 @@ def main():
     print(f"*** vai TOCAR som pelo alto-falante por ~{a.segundos:.0f} s ***")
     r = Contado()
     marcas = {}
-    res = gravar(a, reco, r, x, toca_processo, OUT, pastas, antes, marcas=marcas)
+    res = gravar(a, reco, r, x, Player, OUT, pastas, antes, marcas=marcas)
     if res is None:
         print("nao iniciou")
         return 1

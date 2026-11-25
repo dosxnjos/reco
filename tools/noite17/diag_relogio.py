@@ -41,5 +41,7 @@ finally:
         if hasattr(r, "buracos"):                       # copia da noite de 18/11: so as tres de cima
             linha += (f" buraco_s={r.buracos / r.sr:.2f} espera_s={r.esperas / r.sr:.2f} "
                       f"lag_max_ms={r.lag_max_ns / 1e6:.0f} eventos={r.eventos[:12]}")
+        if hasattr(r, "descont"):                       # 25/11 (2a): hora, tamanho e salto de cada marca
+            linha += f" avisos={r.n_descont} descont={r.descont[:12]}"
         print(linha, flush=True)
 sys.exit(rc if isinstance(rc, int) else 0)
