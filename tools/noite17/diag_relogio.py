@@ -36,8 +36,10 @@ finally:
         print("RELOGIO sem Relogio nesta copia", flush=True)
     for canal, r in REL:
         # as 3 primeiras chaves são as da noite de 18/11 (inventados_s = buraco_s + espera_s)
-        print(f"RELOGIO {canal} emitidos_s={r.emitidos / r.sr:.1f} inventados_s={r.inventados / r.sr:.2f} "
-              f"cortados_s={r.cortados / r.sr:.2f} buraco_s={r.buracos / r.sr:.2f} "
-              f"espera_s={r.esperas / r.sr:.2f} lag_max_ms={r.lag_max_ns / 1e6:.0f} "
-              f"eventos={r.eventos[:12]}", flush=True)
+        linha = (f"RELOGIO {canal} emitidos_s={r.emitidos / r.sr:.1f} inventados_s={r.inventados / r.sr:.2f} "
+                 f"cortados_s={r.cortados / r.sr:.2f}")
+        if hasattr(r, "buracos"):                       # copia da noite de 18/11: so as tres de cima
+            linha += (f" buraco_s={r.buracos / r.sr:.2f} espera_s={r.esperas / r.sr:.2f} "
+                      f"lag_max_ms={r.lag_max_ns / 1e6:.0f} eventos={r.eventos[:12]}")
+        print(linha, flush=True)
 sys.exit(rc if isinstance(rc, int) else 0)

@@ -122,15 +122,17 @@ Medições e alternativas descartadas:
   `captura.gil_curto`).** Cada retomada de um thread depois de uma chamada externa (cffi do WASAPI, numpy,
   libmp3lame) espera até o intervalo de troca da GIL (5 ms por padrão); o leitor, o `_pump` e o codificador fazem
   dezenas por pacote e não acompanham o tempo real. Medido sem som (`tools/test_captura_gil.py`, WASAPI falso em
-  tempo real, 30 s, um thread de carga em Python puro): com 5 ms, 2 ms e 1 ms o mic ficou com 9 a 13 s de zeros, o
-  codificador chegou a 10 s dos 30 e o `stop()` perdeu tudo (`NoAudioCaptured`, 3,4 s); com 0,5 ms e 0,25 ms (1 ou
-  3 threads) saiu 30,0 s, zeros ≤ 0,02 s e `stop()` em 40 a 80 ms. `ler_canal` baixa o intervalo para
-  `GIL_TROCA_S` = 0,25 ms e o `close`/`discard` do arquivo o devolve. O `Relogio` (A2) guarda, por canal,
+  tempo real, 30 s, um thread de carga em Python puro; a varredura sai com `--extras`): com 5, 2 e 1 ms o
+  gravador perdeu a gravação (`NoAudioCaptured`) ou saiu com ~21 s dos 30, com 6 a 13 s de zeros no mic, 11 a 28 s
+  no sistema e `stop()` de 3 a 27 s; com 0,5 e 0,25 ms (1 ou 3 threads de carga) saiu 30,0 s, zeros ≤ 0,02 s e
+  `stop()` em 70 a 350 ms. `ler_canal` baixa o intervalo para `GIL_TROCA_S` = 0,25 ms (não se o Parar já veio) e o
+  `close`/`discard` do arquivo o devolve. O `Relogio` (A2) guarda, por canal,
   `buracos` (zeros do salto de horário entre pacotes: silêncio ou o WASAPI descartou), `esperas` (zeros depois de
   2 s sem pacote), `cortados`, `lag_max_ns` (idade do pacote quando o leitor o pegou) e os primeiros `eventos`
   acima de 100 ms. Na ferramenta de hardware o som toca num processo à parte (`tools/toca_processo.py`): o player
-  do `soundcard` (buffer de 42 ms) no mesmo processo da carga `gil` ficava sem a GIL e dava underrun (render falso:
-  232 em 30 s, 3,2 s de silêncio), e o loopback gravava o buraco do próprio player.
+  do `soundcard` (buffer de 42 ms) no mesmo processo da carga `gil` ficava sem a GIL e dava underrun (render falso,
+  30 s: 1 sem carga, 27 só com a carga e 298 com a carga e 2 leitores, 4,7 s de silêncio), e o loopback gravava o
+  buraco do próprio player.
   ⚠️ **A barreira sincroniza o INÍCIO dos streams, não o conteúdo** — o loopback
   entrega o primeiro bloco com um offset próprio, e como o `_pump` pareia por
   contagem de amostras, esse offset ficava gravado no arquivo (medido: +203 ms num

@@ -24,12 +24,12 @@ A3. GIL (25/11/2026, sem som). Com outro thread Python disputando a GIL no mesmo
 retomada de um thread depois de uma chamada externa (cffi do WASAPI, numpy, libmp3lame) espera até
 o intervalo de troca (5 ms); o leitor, o `_pump` e o codificador fazem dezenas por pacote e deixam
 de acompanhar o tempo real. Medido com o `DualRecorder` inteiro sobre um WASAPI falso em tempo real e
-um thread em trabalho puro (30 s): com 5 ms e com 2 ms o mic ficou com 9 s de zeros, o codificador
-chegou a 10 s dos 30 e o `stop()` perdeu a gravação inteira (`NoAudioCaptured`, 3,4 s); com 1 ms o
-mesmo; com 0,5 ms e com 0,25 ms (1 ou 3 threads de carga) saiu 30,0 s, zeros ≤ 0,02 s, `stop()` em
-40 a 60 ms. `gil_curto()` baixa o intervalo para `GIL_TROCA_S` quando o primeiro leitor começa e
-`gil_normal()` o devolve quando o arquivo fecha (`close`/`discard`), depois do último `_pump`.
-Prova: `tools/test_captura_gil.py`.
+um thread em trabalho puro (30 s): com 5, 2 e 1 ms o gravador perdeu a gravação (`NoAudioCaptured`) ou
+saiu com ~21 s dos 30, com 6 a 13 s de zeros no mic, 11 a 28 s no sistema e `stop()` de 3 a 27 s; com
+0,5 e com 0,25 ms (1 ou 3 threads de carga) saiu 30,0 s, zeros ≤ 0,02 s e `stop()` em 70 a 350 ms.
+`gil_curto()` baixa o intervalo para `GIL_TROCA_S` quando o primeiro leitor começa (não se o Parar já
+veio) e `gil_normal()` o devolve quando o arquivo fecha (`close`/`discard`).
+Prova e varredura: `tools/test_captura_gil.py [--extras]`.
 
 Roadmap: `roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md` (Fase A) e
 `roadmap/2026-11-16-issues-17-21-22-34.md` (passo 3). Prova: `tools/test_captura.py` (sem
@@ -230,6 +230,7 @@ class Relogio:
                     zeros = self._inventar(0.0 if parando else FOLGA_S)
                     if zeros is None and parando:           # no Parar o record() não pode esperar
                         self.emitidos += 1
+                        self.esperas += 1                   # conta como zero inventado, no diagnóstico
                         self.pend += 1
                         zeros = np.zeros(self.nch, np.float32)
                     if zeros is not None:
@@ -284,7 +285,8 @@ def ler_canal(r, numframes, parar, pausa, chunks, lock, nivel, media=False, sr=4
         if arr.size:
             nivel(float(np.sqrt(np.mean(arr ** 2))))
 
-    gil_curto()                                         # A3: devolvido no close/discard do arquivo
+    if not parar.is_set():      # A3: devolvido no close/discard do arquivo; leitor que abre o dispositivo
+        gil_curto()             # depois do Parar (dispositivo lento) sairia do laço sem ninguém para devolver
     if hasattr(r, "deviceperiod") and hasattr(r, "_capture_available_frames"):
         r._record_chunk = Relogio(r, parar)             # A2: contagem presa ao horário do pacote
     while not parar.is_set():

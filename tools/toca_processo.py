@@ -1,7 +1,7 @@
 """Toca um sinal sintetico num PROCESSO a parte (usado por `test_gravacao_sob_carga.py`, #17).
 
 25/11/2026: o player do soundcard (buffer de 42 ms, laco de consulta) no MESMO processo da carga `gil`
-ficava sem a GIL e dava underrun (sem som, com um render falso em tempo real: 232 em 30 s, 3,2 s de
+ficava sem a GIL e dava underrun (sem som, com um render falso em tempo real: 298 em 30 s, 4,7 s de
 silencio, contra 1 sem carga). O loopback gravava o buraco do proprio player e o canal do sistema saia
 cheio de zeros, o que nao e defeito do gravador. Em processo a parte a carga so pega o gravador, que
 e o que se mede.
@@ -42,6 +42,9 @@ def filho(caminho):
         print("pronto", flush=True)
         if not sys.stdin.readline():                          # o pai morreu: nao toca
             return 0
+        # Depois do `go`, o fim da entrada (o pai fechou ou morreu, mesmo sem `finally`, como no assert
+        # do LAME) para o som: sem isso o filho tocaria o resto do sinal sem dono.
+        threading.Thread(target=lambda: (sys.stdin.read(), os._exit(1)), daemon=True).start()
         for i in range(0, len(x), 4800):
             pl.play(x[i:i + 4800])
         if os.environ.get("RECO_TOCA_FALSA"):
@@ -68,6 +71,9 @@ def toca_processo(x, parar):
             fim = time.perf_counter() + 30.0
             while "pronto" not in linhas and p.poll() is None and time.perf_counter() < fim:
                 time.sleep(0.05)
+            if "pronto" not in linhas:                        # sem isso o canal do sistema sairia vazio sem aviso
+                print(f"[toca] o filho nao disse pronto (rc={p.poll()}, {linhas}): SEM SOM nesta corrida",
+                      flush=True)
             if "pronto" in linhas and not parar.is_set():
                 try:
                     p.stdin.write("go\n")
@@ -124,4 +130,6 @@ if __name__ == "__main__":
         n = autoteste()
         print(f"toca_processo: falhas {n}")
         sys.exit(1 if n else 0)
-    sys.exit(filho(sys.argv[1]))
+    rc = filho(sys.argv[1])
+    sys.stdout.flush()
+    os._exit(rc)                    # nao espera o thread que le a entrada (travaria o fim do interpretador)

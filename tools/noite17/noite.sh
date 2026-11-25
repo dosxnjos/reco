@@ -10,8 +10,8 @@ FALA="${3:-sintetica}"
 LIMITE="${4:-0540}"
 LOG="$S/noite.log"
 
-sobra() {   # mata carga que sobrou; conta pela linha de comando (python.exe com 'while True')
-  powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { \$_.CommandLine -match 'while True' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force; \$_.ProcessId }" | wc -l
+sobra() {   # mata carga que sobrou; conta pela linha de comando (python.exe com 'while True' ou o filho que toca o som: toca_processo)
+  powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { \$_.CommandLine -match 'while True|toca_processo' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force; \$_.ProcessId }" | wc -l
 }
 
 passou_da_hora() {   # nenhuma corrida comeca do limite ate 12:00

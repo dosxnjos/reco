@@ -40,7 +40,9 @@ import soundcard.mediafoundation as mf                             # noqa: E402
 import captura                                                     # noqa: E402
 import reco                                                        # noqa: E402
 
-SEG = float(sys.argv[1]) if len(sys.argv) > 1 else 30.0
+_nums = [a for a in sys.argv[1:] if not a.startswith("--")]
+SEG = float(_nums[0]) if _nums else 30.0
+EXTRAS = "--extras" in sys.argv       # varredura do intervalo de troca e o player falso (~7 min, so imprime)
 PACOTE, NS = 480, time.perf_counter_ns
 EXTERNA = ctypes.windll.kernel32.GetTickCount64      # chamada externa que solta a GIL, como o cffi
 falhas = 0
@@ -215,6 +217,97 @@ captura.gil_curto()
 ok(sys.getswitchinterval() == captura.GIL_TROCA_S, "gil_curto baixa o intervalo, e a 2a chamada nao troca o guardado")
 captura.gil_normal()
 ok(sys.getswitchinterval() == 0.005, "gil_normal devolve o de antes")
+
+
+class Render:
+    """Render falso em tempo real: buffer de 2048 quadros (42,7 ms, o do player do soundcard) que
+    esvazia a 48 kHz; conta os underruns (o buffer chega a zero com som ainda por tocar)."""
+
+    def __init__(self):
+        self.fill, self.t, self.under, self.parado, self.em = 0.0, NS(), 0, 0.0, False
+
+    def _tick(self):
+        agora = NS()
+        gasto, self.t = (agora - self.t) / 1e9 * 48000, agora
+        if gasto >= self.fill:
+            self.parado += (gasto - self.fill) / 48000
+            if not self.em:
+                self.under, self.em = self.under + 1, True
+            self.fill = 0.0
+        else:
+            self.fill -= gasto
+
+    def livre(self):
+        EXTERNA()
+        self._tick()
+        return int(2048 - self.fill)
+
+    def escreve(self, n):
+        EXTERNA()
+        EXTERNA()
+        self._tick()
+        self.em = self.em and n == 0
+        self.fill += n
+
+
+def player(parar, rd):
+    """O laco de `_Player.play` do soundcard: consulta o espaco, dorme 1 ms se nao ha, senao escreve."""
+    while not parar.is_set():
+        resto = 4800
+        while resto > 0 and not parar.is_set():
+            livre = rd.livre()
+            if livre == 0:
+                time.sleep(0.001)
+                continue
+            n = min(livre, resto)
+            rd.escreve(n)
+            resto -= n
+
+
+def leitor(w, parar):
+    w._record_chunk = captura.Relogio(w, parar, pacote=lambda rr: rr.pacote(rr))
+    while not parar.is_set():
+        np.ascontiguousarray(mf._Recorder.record(w, 1024)[:, 0])
+
+
+def sim_player(seg, carga, leitores):
+    sys.setswitchinterval(0.005)
+    parar, rd, t0 = threading.Event(), Render(), NS() + 100_000_000
+    ths = [threading.Thread(target=player, args=(parar, rd))]
+    ths += [threading.Thread(target=leitor, args=(Wasapi(1, t0), parar)) for _ in range(leitores)]
+    ths += [threading.Thread(target=queima, args=(parar,)) for _ in range(carga)]
+    for t in ths:
+        t.daemon = True
+        t.start()
+    time.sleep(seg)
+    parar.set()
+    for t in ths:
+        t.join(timeout=5)
+    print(f"  player falso, {seg:.0f} s, carga {carga}, leitores {leitores}: {rd.under} underruns, "
+          f"{rd.parado:.2f} s de silencio")
+
+
+def extras():
+    """So imprime (nada conta como falha): de onde vieram os numeros do roadmap e da armadilha."""
+    print("varredura do intervalo de troca (gravador inteiro, 1 e 3 threads de carga):")
+    original = captura.GIL_TROCA_S
+    try:
+        for carga, ivs in ((1, (0.005, 0.002, 0.001, 0.0005, 0.00025)), (3, (0.0005, 0.00025))):
+            for iv in ivs:
+                captura.GIL_TROCA_S = iv
+                c = corrida(True, carga=carga)
+                print(f"  carga {carga}, intervalo {iv * 1000:g} ms: mp3 {c['mp3']}, stop {c['stop_ms']:.0f} ms, "
+                      f"zeros mic {c['inv_mic']}, sys {c['inv_sys']}")
+    finally:
+        captura.GIL_TROCA_S = original
+    print("player do soundcard no mesmo processo da carga (render falso):")
+    sim_player(30, 0, 2)
+    sim_player(30, 1, 0)
+    sim_player(30, 1, 2)
+
+
+if EXTRAS:
+    extras()
 shutil.rmtree(HOME, ignore_errors=True)
 print(f"captura sob GIL: falhas {falhas}")
 sys.exit(1 if falhas else 0)
