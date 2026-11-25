@@ -118,3 +118,30 @@ A Parte A está commitada e provada, a noite rodou (ou foi registrado por que n�
 estão no roadmap das issues e uma linha leiga está no `cerebro/pessoal/contigo.md`, no item do Reco: passou ou não,
 e o que ele decide. Escreva também o diário (`cerebro/pessoal/diario/<data>/<HHMM>-<sid8>-reco-noite.md`), compile
 com `compilar_fragmentos.py raiz --escrever` e atualize o hub do Reco.
+
+## Resultado (25/11/2026 05:15, dev-17, sessão 9ad8ba25)
+
+**Parte A pronta e provada; a noite rodou às 04h02 e, pela régua escrita, não passou, mas o defeito do #17 sumiu nos
+números. Fica no ramo `wt/issues-17-21-22-34` (topo `6c95b82`, resultado em `51fb331`), sem instalador, sem push.**
+
+- **Parte A (commits `45b0777` a `6c95b82`):**
+  - Causa achada: o intervalo de troca da GIL de 5 ms. Conserto em `captura.py` (`gil_curto`/`gil_normal`), provado sem
+    som por `tools/test_captura_gil.py` com controle negativo.
+  - Contadores `buraco_s`/`espera_s`/`lag_max_ms`/`eventos` no `Relogio` e no `diag_relogio.py`.
+  - Carga parada explicada (o mic acorda ~0,2 s depois do Parar) e adendo 4 no roadmap, com os mesmos limites.
+  - O som da medição toca em processo à parte (`tools/toca_processo.py`).
+  - Provas: `test_captura` falhas 0, `test_captura_gil` falhas 0, `test_encoder`, `test_alinhamento` (versão do
+    master), `test_engine_protocol` (1 falha isolada de "hello" lento com a máquina carregada, 2 de 2 depois), ruff;
+    `reco.py` com as mesmas 5181 linhas; `~/.reco_config.json` com o mesmo md5.
+  - Revisão adversarial sem contexto, duas vezes: achados corrigidos.
+- **Parte B (04:02 a 05:06; base `5930520` contra depois `6c95b82`; 27 corridas, nenhuma sem `D1`):** base sob `gil` 3 de
+  3 inconclusivas com Parar de 13 a 30 s; depois 8 de 8 `PASSOU`, `gil` com Parar de ~0,5 s, carga parada corrigida em
+  −4/+3/+5 ms, `--sem-dreno` com 313 ms, duração em ±2% e canais iguais. Pela letra falha em três pontos: `glitches`
+  de 1 a 5 («melhorou, não resolveu»), 2 de 15 corridas com 0,76 e 0,77 s de silêncio inicial no sistema contra o teto
+  de 0,6 s, e `cpu_medio` de 76 a 81 contra 90 nas 10 `cpu`. Linhas cruas e leitura: roadmap
+  `2026-11-16-issues-17-21-22-34.md` § «Resultado (25/11, 04:02 a 05:06)».
+- **Avisos e limpeza:** dev-9c avisada antes e depois (dev-0d não estava ativa; nenhuma outra `busy`); nenhum processo de
+  carga nem filho do som sobrando; nada de `~/Documents/Reco` aberto.
+- **Pendente com o Gabriel** (linha no `cerebro/pessoal/contigo.md`): decidir se a 0.3.3 sai assim mesmo (recomendo) ou se
+  há noite nova com adendo; teste do fone (#11); as provas de repouso `test_gravacao_real.py 30` e
+  `test_gravacao_alinhada.py 50`.
