@@ -66,7 +66,8 @@ def toca_processo(x, parar):
         def le():
             for ln in p.stdout:
                 linhas.append(ln.strip())
-        threading.Thread(target=le, daemon=True).start()
+        leitor = threading.Thread(target=le, daemon=True)
+        leitor.start()
         try:
             fim = time.perf_counter() + 30.0
             while "pronto" not in linhas and p.poll() is None and time.perf_counter() < fim:
@@ -85,6 +86,7 @@ def toca_processo(x, parar):
         finally:
             p.kill()
             p.wait(timeout=10)
+            leitor.join(timeout=2)          # a ultima linha (`fim ...`) pode ainda estar a caminho
     return linhas
 
 

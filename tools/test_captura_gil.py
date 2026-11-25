@@ -218,6 +218,19 @@ ok(sys.getswitchinterval() == captura.GIL_TROCA_S, "gil_curto baixa o intervalo,
 captura.gil_normal()
 ok(sys.getswitchinterval() == 0.005, "gil_normal devolve o de antes")
 
+# O guard: leitor que abre o dispositivo DEPOIS do Parar nao baixa o intervalo (ninguem o devolveria);
+# antes do Parar baixa. `drenar_cauda` fica de mentira, o que se prova e so o intervalo.
+_drenar = captura.drenar_cauda
+captura.drenar_cauda = lambda *a, **k: None
+try:
+    _ev = threading.Event()
+    _ev.set()
+    captura.ler_canal(object(), 480, _ev, threading.Event(), [], threading.Lock(), lambda v: None)
+    ok(sys.getswitchinterval() == 0.005, "ler_canal com o Parar ja ligado nao baixa o intervalo")
+finally:
+    captura.drenar_cauda = _drenar
+    captura.gil_normal()
+
 
 class Render:
     """Render falso em tempo real: buffer de 2048 quadros (42,7 ms, o do player do soundcard) que
