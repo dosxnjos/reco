@@ -83,7 +83,8 @@ Faça na cópia `issues-reco`, com commit por pathspec no ramo `wt/issues-17-21-
    - `diag_relogio.py` copiado para lá;
    - o sinal gerado por `python -I tools/noite17/gera_sinal.py <pasta>/sinal-denso.wav`.
    
-   Base e depois usam a mesma ferramenta e o mesmo sinal. Se o ramo mudou `tools/test_gravacao_sob_carga.py`, copie
+   O git deste PC converte LF em CRLF: se o `bash` reclamar de `$'\r'`, rode uma cópia sem CR
+   (`tr -d '\r' < tools/noite17/noite.sh > <pasta>/noite.sh`). Base e depois usam a mesma ferramenta e o mesmo sinal. Se o ramo mudou `tools/test_gravacao_sob_carga.py`, copie
    a do ramo para dentro de `base/tools/`, como nas noites anteriores.
 3. **Na hora:**
    1. Confira a hora, a memória livre e que nenhum arquivo de `~/Documents/Reco` mudou nos últimos 5 min (só a
