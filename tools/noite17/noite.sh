@@ -19,6 +19,8 @@ sobra() {   # mata carga que sobrou; conta pela linha de comando (python.exe com
 case "$LIMITE" in [0-9][0-9][0-9][0-9]) ;; *) echo "limite invalido ($LIMITE): use HHMM, ex. 0540"; exit 2;; esac
 
 dentro_da_janela() {   # som so das 04h00 as 06h00 (a autorizacao do Gabriel) e nenhuma corrida comeca depois do limite
+  # RECO_PODE_AGORA=1: o Gabriel liberou a prova fora da janela, por escrito no chat (26/11 ~13h30: «Sim, pode rodar agora»).
+  [ "${RECO_PODE_AGORA:-}" = 1 ] && return 0
   local h; h=$(date +%H%M)
   [ "$h" -ge 0400 ] && [ "$h" -lt 0600 ] && [ "$h" -lt "$LIMITE" ]
 }
@@ -75,7 +77,7 @@ repouso() {   # as duas provas de repouso, na copia `dep`, so dentro da janela (
   # sinal sintetico (nunca arquivo, nunca Documents/Reco) e apaga o MP3. Nenhuma tem a trava de horario nem a do app
   # gravando da ferramenta de carga: aqui vai a das 04h00 as 05h50 e a de Documents/Reco sem mudanca em 5 min (so a data).
   local h; h=$(date +%H%M)
-  if [ "$h" -lt 0400 ] || [ "$h" -ge 0550 ]; then
+  if [ "${RECO_PODE_AGORA:-}" != 1 ] && { [ "$h" -lt 0400 ] || [ "$h" -ge 0550 ]; }; then
     echo "PARADA: repouso fora da janela das 04h00 as 05h50 (agora $h)" >> "$LOG"; return 97
   fi
   reco_mexeu() { [ -n "$(find "$HOME/Documents/Reco" -maxdepth 1 -type f -mmin -5 2>/dev/null | head -n 1)" ]; }
@@ -99,12 +101,36 @@ diag() {   # 26/11, SO diagnostico (sem criterio): 2 corridas `cpu` do depois SO
   for _ in 1 2; do RECO_CARGA_SEM_PRESOS=1 corrida_uma dep 180 --carga cpu || return $?; done
 }
 
+diagnostico() {   # 26/11 (de tarde, a pedido do Gabriel): SO achar a causa da pausa; sem criterio, sem refazer
+  corrida_uma dep 180 --carga cpu || return $?
+  corrida_uma dep 180 --carga cpu || return $?
+  RECO_CARGA_SEM_PRESOS=1 corrida_uma dep 180 --carga cpu || return $?
+  RECO_CARGA_SEM_PRESOS=1 corrida_uma dep 180 --carga cpu || return $?
+  corrida_uma dep 180 --carga gil || return $?
+}
+
+real30() {   # a prova de repouso de 30 s (so grava, nao toca nada) na base e no depois, para ver se o -0,34 s e regressao
+  reco_mexeu() { [ -n "$(find "$HOME/Documents/Reco" -maxdepth 1 -type f -mmin -5 2>/dev/null | head -n 1)" ]; }
+  for c in dep base dep base; do
+    if reco_mexeu; then echo "PARADA: algo mudou em Documents/Reco nos ultimos 5 min: real30 nao roda" >> "$LOG"; return 98; fi
+    echo "### $(date +%H:%M:%S) $c repouso: test_gravacao_real.py 30" >> "$LOG"
+    (cd "$S/$c" && timeout 180 python tools/test_gravacao_real.py 30 >> "$LOG" 2>&1)
+    echo "rc=$? sobras_mortas=$(sobra)" >> "$LOG"
+  done
+}
+
 if [ "$FASE" = sinal ]; then
   corrida dep 60 --carga nenhuma
   echo "SINAL FIM" >> "$LOG"
 elif [ "$FASE" = rodadas ]; then
   rodada base && rodada dep
   echo "NOITE FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"
+elif [ "$FASE" = diagnostico ]; then
+  diagnostico
+  echo "DIAGNOSTICO FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"
+elif [ "$FASE" = real30 ]; then
+  real30
+  echo "REAL30 FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"
 elif [ "$FASE" = diag ]; then
   diag
   echo "DIAG FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"
