@@ -11,6 +11,12 @@ Para o executor que nunca viu a conversa: a aba `dev-f3` (sessão d2ed19d7, aber
 - **Ordem da noite:** fumaça (`sinal`), `rodadas`, `repouso`, e **depois** `diag` (2 corridas `cpu` do depois só com os 14
   soltos, sem os presos, `RECO_CARGA_SEM_PRESOS=1`; só se a hora for < 05h40; `noite.sh` já recusa depois do limite). `diag` é
   diagnóstico, não entra no veredito (Adendo 6). Rode: `bash <pasta>/noite.sh <pasta> diag <pasta>/sinal-denso.wav 0540`.
+- **Novo em 26/11 de tarde (Adendo 7):** a causa da pausa foi achada (o 1º `MP3Writer.feed` segura a GIL) e o `dep` agora leva o
+  conserto `aquecido()`. Monte `dep` do topo do ramo **com o commit do conserto** e a `base` como antes (o commit de `base.commit`).
+  Leia com a regra do Adendo 7, item 4: (a) `FEED` da 1ª chamada ≤ 300 ms e `glitches=0` nas 5 `cpu` e 3 `gil` do `dep`; (b) `FEED`
+  ainda acima de 1 s; (c) rode também `bash <pasta>/noite.sh <pasta> real30 <pasta>/sinal-denso.wav 0540` (nada toca; `dep` e `base`
+  alternados) para o `-0,34 s`. **Se o conserto resolver e a régua F5-D9 passar inteira, não gaste a madrugada de 28/11:** apague os dois
+  crons de 28/11 se existirem, e siga ao encerramento. Se algo da régua reprovar por outro motivo, 28/11 é a última.
 - Limites e leitura: iguais aos de 26/11 (régua F5-D9, adendos 1 a 5; o Adendo 6 só acrescenta as linhas `ALINHA`, `FEED`,
   `IMPORTS`, `RELOGIO10MS` e a fase `diag`).
 - Na leitura, compare em cada corrida `cpu` do depois o instante do `descont` com `ALINHA`, `FEED` e `RELOGIO10MS` (a thread de

@@ -1681,7 +1681,7 @@ class DualRecorder:
             prefix = {"pt": "gravacao_reco", "pl": "nagranie_reco"}.get(LANG, "recording_reco")
         ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         return MP3Writer(folder / f"{prefix}_{ts}.mp3",
-                         CAPTURE_SR, out_sr, out_channels, bitrate)
+                         CAPTURE_SR, out_sr, out_channels, bitrate).aquecido()
 
     def all_failed(self) -> bool:
         return self._n_requested > 0 and self._n_errors >= self._n_requested

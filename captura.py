@@ -92,6 +92,25 @@ class TravaEscrita:
             if self._cont is not None:
                 self._feed(*a, **k)
 
+    def aquecido(self, ms=20):
+        """Passa `ms` de silêncio pelo reamostrador e pelo codificador deste escritor ANTES de o gravador ter
+        threads de captura, e devolve o próprio escritor. O 1º `feed` inicializa os dois com a GIL presa: medido em
+        26/11 com a CPU cheia, ~1,3 s duas vezes (o pedaço de ~10 s do alinhamento chega junto), a captura parou
+        ~3 s, deu zeros e avisos no WASAPI. Aqui ninguém está capturando ainda. `samples` não conta (o «nada
+        capturado» continua certo) e o silêncio fica no começo do arquivo, igual nos dois canais. Falhou: segue sem
+        aquecer, como antes."""
+        try:
+            with self._trava():
+                if self._cont is not None:
+                    z = np.zeros(max(1, int(self._in_sr * ms / 1000)), np.float32)
+                    try:
+                        self._feed(z, z)
+                    finally:
+                        self.samples = 0                # mesmo se o `_feed` falhou no meio: «nada capturado» segue certo
+        except Exception as e:
+            print(f"[encode] aquecimento do escritor falhou, segue sem aquecer: {e}")
+        return self
+
     def close(self):
         try:
             with self._trava():
