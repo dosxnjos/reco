@@ -2,7 +2,7 @@
 # Noite do #17: regra F5-D9 inteira, base x depois, so som sintetico (o mesmo roteiro da noite de 18/11).
 # Uso: noite.sh <pasta de trabalho> <fase> [fala] [HHMM limite]
 #   pasta: tem base/ e dep/ (git archive), base.commit, dep.commit e diag_relogio.py; o log vai em noite.log
-#   fase = sinal | rodadas | repouso ; fala = wav sintetico (gera_sinal.py) ; limite = nenhuma corrida comeca depois (padrao 0540)
+#   fase = sinal | rodadas | repouso | diag ; fala = wav sintetico (gera_sinal.py) ; limite = nenhuma corrida comeca depois (padrao 0540)
 # Para sozinho: no limite, se o app estiver gravando (a propria ferramenta recusa ou aborta) e mata carga que sobrar.
 # Nenhuma corrida comeca antes das 04h00 (a autorizacao e a janela das 04h00 as 06h00); a fase `repouso` roda as duas
 # provas de repouso (test_gravacao_real.py 30 e test_gravacao_alinhada.py 50, so sintetico) dentro da janela.
@@ -94,12 +94,20 @@ repouso() {   # as duas provas de repouso, na copia `dep`, so dentro da janela (
   echo "rc=$? sobras_mortas=$(sobra)" >> "$LOG"
 }
 
+diag() {   # 26/11, SO diagnostico (sem criterio): 2 corridas `cpu` do depois SO com os 14 soltos (sem os presos), a carga de
+  # 25/11 (cpu_medio abaixo de 90 de proposito: por isso `corrida_uma`, que nao refaz). Compara a pausa com e sem os presos.
+  for _ in 1 2; do RECO_CARGA_SEM_PRESOS=1 corrida_uma dep 180 --carga cpu || return $?; done
+}
+
 if [ "$FASE" = sinal ]; then
   corrida dep 60 --carga nenhuma
   echo "SINAL FIM" >> "$LOG"
 elif [ "$FASE" = rodadas ]; then
   rodada base && rodada dep
   echo "NOITE FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"
+elif [ "$FASE" = diag ]; then
+  diag
+  echo "DIAG FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"
 elif [ "$FASE" = repouso ]; then
   repouso
   echo "REPOUSO FIM rc=$? $(date +%H:%M:%S)" >> "$LOG"

@@ -117,8 +117,9 @@ def montar_carga(carga, parar):
     if carga == "cpu":
         n = len(nucleos_logicos())
         procs = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(n)]
-        try:
-            presos, media, recusados = reforcar_carga(procs, n)
+        try:           # RECO_CARGA_SEM_PRESOS=1: so os soltos, a carga de 25/11 (diagnostico de 27/11; fica abaixo de 90)
+            presos, media, recusados = (([], None, []) if os.environ.get("RECO_CARGA_SEM_PRESOS") == "1"
+                                        else reforcar_carga(procs, n))
         except BaseException:                    # Ctrl-C, ctypes, Popen: nao deixa a carga viva sem dono
             for p in procs:
                 p.kill()

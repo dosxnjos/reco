@@ -26,12 +26,78 @@ try:
 except (ImportError, AttributeError):
     captura = None
 
+import time  # noqa: E402
+
+import reco  # noqa: E402
 import test_gravacao_sob_carga as t  # noqa: E402
+
+# 26/11 (diagnostico, sem criterio; nada muda no codigo do Reco): a pausa de ~3 s das corridas `cpu` cai a 11,9-14,5 s do
+# inicio, nos dois canais. Anota (seg desde o start): quando e quanto dura cada `estimar_offset` (ALINHA) e cada
+# `MP3Writer.feed` lento (FEED), os modulos importados durante a gravacao (IMPORTS) e todo atraso > 150 ms de uma thread
+# de 10 ms deste processo (RELOGIO10MS): se ela tambem para, e o processo todo; se nao, so a captura (WASAPI).
+ALINHA, FEED, IMPORTS, ATRASOS, T0 = [], [], [], [], [None]
+_start, _est = reco.DualRecorder.start, reco.estimar_offset
+
+
+def start(self, *a, **k):
+    T0[0] = time.perf_counter()
+    return _start(self, *a, **k)
+
+
+def estimar(*a, **k):
+    ini = time.perf_counter()
+    try:
+        return _est(*a, **k)
+    finally:
+        ALINHA.append((round(ini - (T0[0] or ini), 1), round((time.perf_counter() - ini) * 1000)))
+
+
+reco.DualRecorder.start, reco.estimar_offset = start, estimar
+_feed = reco.MP3Writer.feed
+
+
+def feed(self, *a, **k):
+    ini = time.perf_counter()
+    try:
+        return _feed(self, *a, **k)
+    finally:
+        ms = round((time.perf_counter() - ini) * 1000)
+        if not FEED or ms > 300:
+            FEED.append((round(ini - (T0[0] or ini), 1), ms))
+
+
+reco.MP3Writer.feed = feed
+
+
+def _aud(ev, args):
+    if ev == "import" and T0[0] is not None:
+        IMPORTS.append((round(time.perf_counter() - T0[0], 1), args[0]))
+
+
+sys.addaudithook(_aud)
+
+
+def _ticker():
+    ult = time.perf_counter()
+    while True:
+        time.sleep(0.01)
+        agora = time.perf_counter()
+        if agora - ult > 0.15 and T0[0] is not None:
+            ATRASOS.append((round(ult - T0[0], 1), round((agora - ult) * 1000)))
+        ult = agora
+
+
+threading.Thread(target=_ticker, daemon=True).start()
 
 sys.argv = ["test_gravacao_sob_carga.py"] + sys.argv[2:]
 try:
     rc = t.main()
 finally:
+    print(f"ALINHA chamadas(seg_desde_o_start, ms)={ALINHA[:6]}", flush=True)
+    print(f"FEED 1a chamada e as > 300 ms (seg, ms)={FEED[:8]}", flush=True)
+    print(f"IMPORTS durante a gravacao: total={len(IMPORTS)} entre 8 e 18 s={[x for x in IMPORTS if 8 <= x[0] <= 18][:20]}",
+          flush=True)
+    print(f"RELOGIO10MS atrasos > 150 ms deste processo (seg, ms)={ATRASOS[:12]}", flush=True)
     if not REL:
         print("RELOGIO sem Relogio nesta copia", flush=True)
     for canal, r in REL:
