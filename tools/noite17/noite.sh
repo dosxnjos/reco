@@ -111,7 +111,8 @@ diagnostico() {   # 26/11 (de tarde, a pedido do Gabriel): SO achar a causa da p
 
 real30() {   # a prova de repouso de 30 s (so grava, nao toca nada) na base e no depois, para ver se o -0,34 s e regressao
   reco_mexeu() { [ -n "$(find "$HOME/Documents/Reco" -maxdepth 1 -type f -mmin -5 2>/dev/null | head -n 1)" ]; }
-  for c in dep base dep base; do
+  for c in dep base dep base dep base dep base dep base dep base; do   # 6 pares (Adendo 8, 27/11): 12 amostras
+    if ! dentro_da_janela; then echo "PARADA: fora da janela (agora $(date +%H%M)): real30 nao roda" >> "$LOG"; return 99; fi
     if reco_mexeu; then echo "PARADA: algo mudou em Documents/Reco nos ultimos 5 min: real30 nao roda" >> "$LOG"; return 98; fi
     echo "### $(date +%H:%M:%S) $c repouso: test_gravacao_real.py 30" >> "$LOG"
     (cd "$S/$c" && timeout 180 python tools/test_gravacao_real.py 30 >> "$LOG" 2>&1)
