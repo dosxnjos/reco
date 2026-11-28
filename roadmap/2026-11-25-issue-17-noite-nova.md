@@ -100,3 +100,17 @@ Tudo da seção «O que NÃO fazer» do pedido anterior, e mais:
 - O hub do Reco foi atualizado.
 - `## Resultado (<data hora>)` foi gravado no fim deste md, e o aviso único foi mandado à mãe, como manda a skill
   `despachar`.
+
+## Resultado (28/11/2026 05h30)
+
+**Não passou, por uma única falhinha; o defeito do #17 está consertado e provado.** Três madrugadas usadas (26, 27 e 28/11), sem quarta.
+
+- **Causa achada e consertada (26/11 de tarde):** o 1º pedaço de áudio entregue ao gravador de MP3 travava o programa por ~1,3 s com o PC pesado e a captura parava ~3 s. Conserto: `MP3Writer.aquecido()` (commit `9f2bce5`, 20 ms de silêncio a mais no começo do arquivo).
+- **26/11 (base × depois):** não passou (pausa de ~3 s nas corridas com CPU cheia; repouso −0,34 s).
+- **27/11:** o depois teve 0 falhinhas em 20 corridas, mas o volume do alto-falante caiu para 2% às ~04h26 e a prova com som ficou sem leitura (inconclusiva). O volume é do Gabriel e não foi mexido.
+- **28/11 (volume em 22%, alinhamento com sinal em todas):** o depois (`7dece92`) teve `glitches=0` em 7 das 8 corridas com carga; a `cpu` das 04:40 teve 1 (mic, corte de 40 ms aos 150,6 s). A régua pede 0 nas 8, então reprova. O app antigo fez de 9064 a 9828 nas mesmas corridas.
+- **Passou na 3ª noite:** zeros e cortes ≤ 0,16%, duração ±2%, `cpu_medio` 99 a 100, silêncio inicial 0,00, `stop_ms` das `gil` < 300, parada com dreno ±14 ms, sem dreno +318/+303 ms, repouso 7 de 7 com −0,00 s e `stop()` ~230 ms, alinhada 0,1 ms.
+- **Fica anotado, sem mudar a régua:** o `FEED` da 1ª chamada passou de 300 ms nas 5 `cpu` (325 a 554 ms; antes do conserto 2,3 a 3,6 s), e o `start()` leva ~1 s a mais com o PC cheio (o custo foi para antes da captura).
+- **Decisão do Gabriel (P), no `contigo.md`:** lançar a 0.3.3 mesmo com essa 1 falhinha de 40 ms ou pedir mais uma rodada. Não gerei instalador, não abri o app, sem push nem PR.
+- Linhas cruas, classificação do aviso e leitura: `roadmap/2026-11-16-issues-17-21-22-34.md` § «Resultado (28/11…)» (commits `1d1e19c`, `7dece92`, `17b698f`, `fa9ad88`).
+- Rastro: diário `cerebro/pessoal/diario/2026-11-28/0530-d2ed19d7-reco-noite.md`, hub `cerebro/projetos/reco.md`.
