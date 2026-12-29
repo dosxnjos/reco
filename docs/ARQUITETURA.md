@@ -63,7 +63,7 @@ Valor fora de `pt`/`en`/`pl` segue o de antes: inglês no Tk e no motor, portugu
   (`tools/transcrever.py`, `tools/pretriar_transcricoes.py`) aceita os três.
 - **Transcrição vazia** grava `(no content recognized)` em todo idioma, de propósito: o motor e o
   `tools/paridade.py` a reconhecem por esse texto (D8 do plano).
-- **Módulos irmãos do `reco.py`** (`i18n_pl.py`, `i18n_prompts.py`, `antiloop.py`): o `reco.py` está acima do teto da trava de
+- **Módulos irmãos do `reco.py`** (`i18n_pl.py`, `i18n_prompts.py`, `antiloop.py`, `captura.py`): o `reco.py` está acima do teto da trava de
   tamanho e não cresce; o que entra de texto vai para módulo novo. Ele põe a própria pasta no `sys.path` antes de
   importá-los, porque `tools/` carregam o reco por caminho (`spec_from_file_location`); os dois specs do
   PyInstaller os listam em `hiddenimports`.
@@ -103,6 +103,36 @@ Medições e alternativas descartadas:
   sincronizados por um `threading.Barrier` antes do `__enter__` dos streams.
   Pausar **continua lendo e descarta** os frames (não para o stream) para os dois
   canais caírem em lockstep e L/R não dessincronizarem.
+  ⚠️ **Buffer de captura de 1 s e dreno da cauda (#17, 16/11/2026, `captura.py`).** O `blocksize` do
+  `soundcard` é a *duração do buffer* que o WASAPI aloca: com `blocksize=CHUNK` (1024) eram 22 ms, e o thread
+  que demorasse mais que isso (GIL, scheduler, GC, carga) perdia amostras sem aviso, gravadas como defasagem
+  permanente. Que isso seja a causa do salto de 350-500 ms em 37% do acervo é **hipótese** do
+  [roadmap do salto](../roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md), não medida: o D1 sob carga desta
+  máquina saiu inconclusivo antes e depois. Os recorders pedem `CAP_BUFFER_S` = 1 s e seguem lendo
+  em blocos de `CHUNK` (VU, ao vivo e latência iguais). Com o buffer grande, o que sobra nele no Parar seria
+  descartado no `__exit__` (até 1 s com o thread atrasado): `ler_canal` drena a cauda antes, só enquanto o
+  WASAPI tem pacote (`GetNextPacketSize > 0`; nunca `record(None)` com o buffer vazio, que fabrica zeros), com
+  teto de 0,25 s e de 2 buffers, e engole erro do dreno para não virar falha de canal. Prova: só
+  `tools/test_captura.py` (sem hardware, WASAPI falso). A prova em hardware (`tools/test_gravacao_sob_carga.py`)
+  ficou **incompleta e com critério reprovado**: na carga `parada` o déficit do mic ficou a 148 ms do repouso
+  (regra: < 30), o `--sem-dreno` não perdeu os ≥ 200 ms previstos, e sob `gil` as 3 corridas perderam a
+  gravação (2 por morte do LAME). Números crus e o que falta (só com o «pode» do Gabriel, fala sintética):
+  [roadmap das issues](../roadmap/2026-11-16-issues-17-21-22-34.md), passo 3.
+  ⚠️ **GIL: outro thread Python no processo faz o gravador perder a gravação (#17, A3, 25/11/2026,
+  `captura.gil_curto`).** Cada retomada de um thread depois de uma chamada externa (cffi do WASAPI, numpy,
+  libmp3lame) espera até o intervalo de troca da GIL (5 ms por padrão); o leitor, o `_pump` e o codificador fazem
+  dezenas por pacote e não acompanham o tempo real. Medido sem som (`tools/test_captura_gil.py`, WASAPI falso em
+  tempo real, 30 s, um thread de carga em Python puro; a varredura sai com `--extras`): com 5, 2 e 1 ms o
+  gravador perdeu a gravação (`NoAudioCaptured`) ou saiu com ~21 s dos 30, com 6 a 13 s de zeros no mic, 11 a 28 s
+  no sistema e `stop()` de 3 a 27 s; com 0,5 e 0,25 ms (1 ou 3 threads de carga) saiu 30,0 s, zeros ≤ 0,02 s e
+  `stop()` em 70 a 350 ms. `ler_canal` baixa o intervalo para `GIL_TROCA_S` = 0,25 ms (não se o Parar já veio) e o
+  `close`/`discard` do arquivo o devolve. O `Relogio` (A2) guarda, por canal,
+  `buracos` (zeros do salto de horário entre pacotes: silêncio ou o WASAPI descartou), `esperas` (zeros depois de
+  2 s sem pacote), `cortados`, `lag_max_ns` (idade do pacote quando o leitor o pegou) e os primeiros `eventos`
+  acima de 100 ms. Na ferramenta de hardware o som toca num processo à parte (`tools/toca_processo.py`): o player
+  do `soundcard` (buffer de 42 ms) no mesmo processo da carga `gil` ficava sem a GIL e dava underrun (render falso,
+  30 s: 1 sem carga, 27 só com a carga e 298 com a carga e 2 leitores, 4,7 s de silêncio), e o loopback gravava o
+  buraco do próprio player.
   ⚠️ **A barreira sincroniza o INÍCIO dos streams, não o conteúdo** — o loopback
   entrega o primeiro bloco com um offset próprio, e como o `_pump` pareia por
   contagem de amostras, esse offset ficava gravado no arquivo (medido: +203 ms num
@@ -116,7 +146,8 @@ Medições e alternativas descartadas:
   sem alinhar, tentando de novo a cada minuto; `alinhamento()` expõe o estado para
   log/testes. Provas: `tools/test_alinhamento.py` (unitário, sem hardware) e
   `tools/test_gravacao_alinhada.py` (grava tocando áudio de verdade; gate: pior
-  janela < 10 ms — medido −0,3 ms). Alinhar **não** é processar o áudio: não há
+  janela < 10 ms — medido −0,3 ms; desde 16/11 só com o «pode» do Gabriel, `--pode-tocar`
+  e fala sintética). Alinhar **não** é processar o áudio: não há
   filtro nem ganho, só descarte de amostras.
 - **Encode em streaming (desde 28/07/2026):** um terceiro thread (`_encode_loop`)
   drena os buffers dos dois canais a cada 200 ms, pareia **só o trecho que ambos
@@ -248,6 +279,18 @@ Medições e alternativas descartadas:
   medido; (2) a rede de segurança do `cancel_echo` compara **RMS global** e por
   isso não pega o caso em que o filtro soma energia (ERLE ≤ 0 em 2 de 13
   gravações, ambas com salto de alinhamento).
+  **Desde 16/11/2026 (#21, E4b) há uma segunda rede, por quadro** (`aec_guarda.sem_piora`,
+  chamada logo antes do `istft`): o quadro da STFT cuja saída, já com a pós-supressão,
+  tem mais energia que a entrada volta a ser o do mic. Não é por bloco de 2 s, como o
+  roadmap desenhou: o mínimo quadrado tem `h = 0` como candidato, então o bloco inteiro
+  nunca piora e a régua por bloco não dispara. Em sinal sintético
+  (`tools/test_aec_guarda.py`): acoplamento de −36 dB vai de ERLE −15,5 a −7,3 dB (a
+  50 ms ou mais da voz, de −14,8 a 0,0), casos sãos sem regressão, dano igual. Na fala dupla
+  o que se mede é o eco que volta sob a voz (o voz/resto não discrimina: com o AEC desligado ele passa); a
+  −30 dB ou menos (tolerância posta depois de ver os números) a diferença com/sem régua troca de sinal entre
+  sementes, então lá o teste não prova custo nem ausência de custo. **Em
+  gravação real ainda não medido** (`tools/medir_aec.py` no arquivo de 21/08 15:00 e
+  `tools/varrer_aec.py` nos 13 da § 8.5). A rede global de 1,05 continua.
 
 ## Biblioteca de gravações e resumo IA (12/08/2026)
 
@@ -272,6 +315,13 @@ Medições e alternativas descartadas:
   fonte canônica da transcrição do par; o `.txt` do original sobrevive, só deixa de
   ser o mostrado. Regra completa em
   [roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md](../roadmap/2026-08-21-salto-de-alinhamento-sob-carga.md) § 6.6.
+  **No app novo desde 16/11/2026 (#21, E3b)**, no motor (`library.par_alinhado`): a linha
+  do original traz `alinhado`, o `txt` e a busca vêm do texto do alinhado (se ele ainda
+  não tem texto, do próprio), o resumo lê esse texto e o `transcribe.file` do original
+  transcreve o alinhado e grava `x_alinhado.txt` (`fonte` na resposta). Os dois seguem na
+  lista. O Tk de reserva não mudou (o `reco.py` não cresce); a marca visual na linha
+  ficou para depois. Sem o E1 (o `alinhar_gravacao.py --aplicar` recusar quando não dá
+  para alinhar), um `_alinhado.mp3` ruim vira a fonte sozinho (§ 6.6, "o que reverteria").
 - **✦ Resumo IA**: roda `claude -p --model sonnet` (CLI do Claude Code do
   usuário, via `shutil.which`) com a transcrição no stdin e salva
   `<gravação>.resumo.md`; se já existe, abre (refazer = excluir o .md). Sem

@@ -32,13 +32,13 @@ if str(Path(__file__).resolve().parent) not in sys.path:   # módulos irmãos (i
 from i18n_pl import TR_PL as _TR_PL              # tabela PT->PL da janela Tk (Toni Nowak, PR #7)
 from i18n_prompts import PROMPT_RESUMO           # prompt do resumo IA por idioma (re-exportado)
 from antiloop import sem_eco, texto_corrido      # tira o eco entre janelas, fala a fala (#31)
-from captura import TravaEscrita                 # feed/close/discard do MP3Writer sob trava (#17)
+from captura import CAP_BUFFER_S, TravaEscrita, ler_canal   # buffer de 1 s, dreno e trava do MP3 (#17)
 from aec_guarda import sem_piora                 # régua local da rede do cancel_echo (#21, E4b)
 
 IS_FROZEN = getattr(sys, "frozen", False)   # running as a PyInstaller .exe?
 APP_NAME    = "Reco"
 APP_TITLE   = "Reco"
-APP_VERSION = "0.3.2"    # = tauri.conf.json: o motor compara o release Latest com este número
+APP_VERSION = "0.3.3"    # = tauri.conf.json: o motor compara o release Latest com este número
 GITHUB_REPO = "dosxnjos/reco"
 
 # ── Theme ─────────────────────────────────────────────────────────────────────
@@ -753,7 +753,7 @@ def _open_mp3(path, sr: int, channels: int, bitrate_kbps: int):
     return cont, st
 
 
-class MP3Writer(TravaEscrita):
+class MP3Writer(TravaEscrita):     # feed/close/discard sob trava: captura.TravaEscrita (#17)
     """Encodes the recording to MP3 *while* it is being captured.
 
     The old path buffered every sample at 48 kHz and only encoded on stop():
@@ -1680,7 +1680,7 @@ class DualRecorder:
             prefix = {"pt": "gravacao_reco", "pl": "nagranie_reco"}.get(LANG, "recording_reco")
         ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         return MP3Writer(folder / f"{prefix}_{ts}.mp3",
-                         CAPTURE_SR, out_sr, out_channels, bitrate)
+                         CAPTURE_SR, out_sr, out_channels, bitrate).aquecido()
 
     def all_failed(self) -> bool:
         return self._n_requested > 0 and self._n_errors >= self._n_requested
@@ -1770,48 +1770,31 @@ class DualRecorder:
         # so both streams start as synchronized as possible.
         try:
             rec = sc.get_microphone(dev_id, include_loopback=False).recorder(
-                samplerate=CAPTURE_SR, channels=1, blocksize=CHUNK)
+                samplerate=CAPTURE_SR, channels=1, blocksize=int(CAP_BUFFER_S * CAPTURE_SR))
         except Exception as e:
             self._fail("mic", str(e)); return
         self._await_peer()
         try:
-            with rec as r:
+            with rec as r:                           # laço, pausa e dreno da cauda: captura.py
                 self.mic_ok = True
-                while not self._stop_ev.is_set():
-                    data = r.record(numframes=CHUNK)
-                    if self._pause_ev.is_set():
-                        continue                     # keep draining, keep nothing
-                    arr = data[:, 0] if data.ndim > 1 else data
-                    arr = np.ascontiguousarray(arr, dtype=np.float32)
-                    with lock:
-                        chunks.append(arr)
-                    if self._on_level and arr.size:
-                        self._on_level("mic",
-                                       float(np.sqrt(np.mean(arr ** 2))) * self.mic_gain)
+                ler_canal(r, CHUNK, self._stop_ev, self._pause_ev, chunks, lock,
+                          lambda v: self._on_level and self._on_level("mic", v * self.mic_gain))
         except Exception as e:
             self._fail("mic", str(e))
 
     def _rec_sys(self, dev_id, chunks, lock):
         try:
             rec = sc.get_microphone(dev_id, include_loopback=True).recorder(
-                samplerate=CAPTURE_SR, channels=2, blocksize=CHUNK)
+                samplerate=CAPTURE_SR, channels=2, blocksize=int(CAP_BUFFER_S * CAPTURE_SR))
         except Exception as e:
             self._fail("sys", str(e)); return
         self._await_peer()
         try:
             with rec as r:
                 self.sys_ok = True
-                while not self._stop_ev.is_set():
-                    data = r.record(numframes=CHUNK)
-                    if self._pause_ev.is_set():
-                        continue                     # keep draining, keep nothing
-                    mono = data.mean(axis=1) if data.ndim > 1 else data
-                    mono = np.ascontiguousarray(mono, dtype=np.float32)
-                    with lock:
-                        chunks.append(mono)
-                    if self._on_level and mono.size:
-                        self._on_level("sys",
-                                       float(np.sqrt(np.mean(mono ** 2))) * self.sys_gain)
+                ler_canal(r, CHUNK, self._stop_ev, self._pause_ev, chunks, lock,
+                          lambda v: self._on_level and self._on_level("sys", v * self.sys_gain),
+                          media=True)
         except Exception as e:
             self._fail("sys", str(e))
 

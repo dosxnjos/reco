@@ -237,6 +237,11 @@ A versão do OpenVINO da Parte B é a mesma do motor Python (linha M4), então a
    - Equações normais por bin com Tikhonov relativo (`reco.py:1076-1089`), solve por LU complexo (`faer`); erro vira `h=0` (`:1087-1088`).
    - Pós-supressão `beta=0.1` (`:1091-1099`) e rede de segurança `r_out > r_in × 1,05` (`:1102-1109`), mesmo sendo defeito (legado-024).
    - O risco numérico conhecido: o `np.linalg.solve` já mudou de semântica uma vez e quebrou o AEC (legado-006).
+   - **Nota de 16/11/2026 (#21, E4b):** o `cancel_echo` ganhou uma segunda rede, por quadro, que o porte leva junto:
+     antes do `istft`, `aec_guarda.sem_piora(M, E)` troca pelo quadro do mic todo quadro cuja saída (já com a
+     pós-supressão) tem mais energia que a entrada, soma nos bins, margem zero. Os números de linha acima são de
+     antes (a chamada entrou na linha do `istft`; o `reco.py` não cresceu). O oráculo do passo 12 já pega a janela
+     depois do `cancel_echo`, então a paridade cobre a rede nova sem item extra.
 17. [ ] Ensinar o `tools/medir_aec.py` a medir o AEC do Rust e passar o gate pelo par ERLE×dano — **prova:** `python tools/medir_aec.py "$R2c"; RECO_MOTOR_AEC=rust python tools/medir_aec.py "$R2c"` → mesmo veredito e ERLE/dano por janela a ±0,1 dB
    **reprova se:** o veredito muda ou alguma janela difere mais de 0,1 dB.
    - Variável de ambiente, não flag: o `medir_aec.py` lê argumentos por posição (`tools/medir_aec.py:166-173`).

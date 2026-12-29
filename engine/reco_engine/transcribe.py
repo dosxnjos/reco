@@ -2,7 +2,8 @@
 
 Espelha `_run_transcriber` (reco.py:4196-4227): um transcritor por processo, um `pipe.generate` por vez
 (`busy`), modelo e device do config a cada pedido, diarização e AEC só em gravação do Reco (etiqueta no
-nome). O `.txt` sai como `_autosave_txt`: `with_suffix(".txt")`, com o literal quando vazio.
+nome). O `.txt` sai como `_autosave_txt`: `with_suffix(".txt")`, com o literal quando vazio. No
+`transcribe.file`, um original com par `x_alinhado.mp3` transcreve o alinhado (`library.par_alinhado`, #21 E3b).
 
 Progresso (F2-D5): o `OVTranscriber` só entrega texto traduzido; o `pct` sai de `(\\d+)%` apenas no texto
 de `tf("Transcrevendo… {p}%")`. As outras mensagens (modelo, "Carregando áudio…") vão com `pct: null`.
@@ -17,6 +18,7 @@ from collections.abc import Callable
 from . import boot
 from .core import arg_path
 from .errors import EngineError
+from .library import par_alinhado
 from .lingua import whisper_lang
 
 SEM_CONTEUDO = "(no content recognized)"
@@ -93,9 +95,12 @@ def autosave_txt(path: Path, text: str) -> Path:
 
 
 def cmd_file(core, rid, args) -> dict:
-    path = arg_path(args)
+    """Com o par `x_alinhado.mp3` no disco, transcreve o alinhado e grava `x_alinhado.txt` (issue #21 E3b):
+    o `x.txt` do original nunca é regravado a partir do áudio desalinhado. `fonte` diz qual áudio foi."""
+    pedido = arg_path(args)
+    path = par_alinhado(pedido) or pedido
     text = run_transcription(core, rid, path)
-    return {"txt": str(autosave_txt(path, text))}
+    return {"txt": str(autosave_txt(path, text)), "fonte": str(path)}
 
 
 def cmd_cancel(core, rid, args) -> dict:

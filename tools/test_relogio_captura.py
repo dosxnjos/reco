@@ -4,7 +4,7 @@
     python tools/test_relogio_captura.py [segundos]     # default 120
 
 NAO altera reco.py, NAO escreve MP3, NAO transcreve — abre os dois recorders
-exatamente como o `DualRecorder` faz (mesmo `blocksize=CHUNK`, mesma barreira,
+exatamente como o `DualRecorder` faz (mesmo buffer, `CAP_BUFFER_S` desde o #17, mesma barreira,
 mesmo `record(numframes=CHUNK)`), conta frames entregues por canal e compara com
 `perf_counter`.
 
@@ -49,6 +49,7 @@ except Exception as e:                                             # sem WASAPI
 
 SR = reco.CAPTURE_SR
 CHUNK = reco.CHUNK
+BUFFER = int(getattr(reco, "CAP_BUFFER_S", CHUNK / SR) * SR)   # buffer do WASAPI (1 s desde o #17)
 
 
 def capta(dev_id, loopback, dur_s, barreira, saida, rotulo):
@@ -56,7 +57,7 @@ def capta(dev_id, loopback, dur_s, barreira, saida, rotulo):
     canais = 2 if loopback else 1
     try:
         rec = sc.get_microphone(dev_id, include_loopback=loopback).recorder(
-            samplerate=SR, channels=canais, blocksize=CHUNK)
+            samplerate=SR, channels=canais, blocksize=BUFFER)
     except Exception as e:
         saida[rotulo] = {"erro": str(e)}
         return
@@ -105,7 +106,7 @@ def main(argv):
         print("sem dispositivo padrao (mic ou alto-falante)")
         return 2
     print(f"mic      : {mic_id}\nloopback : {spk_id}\n"
-          f"blocksize={CHUNK} ({CHUNK/SR*1000:.1f} ms pedidos por leitura), "
+          f"leitura={CHUNK} ({CHUNK/SR*1000:.1f} ms), buffer={BUFFER} ({BUFFER/SR*1000:.0f} ms), "
           f"{dur:.0f} s\n")
     print("⚠️  a leitura so vale se voce souber se havia audio tocando ou nao.\n")
 

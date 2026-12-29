@@ -116,7 +116,48 @@ r._pump(final=True)
 check("nada é descartado no fim", r._writer.samples == 4000, f"{r._writer.samples} amostras")
 r._writer.discard()
 
-for f in ("t_writer.mp3",):
+print("\n[5] Escritor aquecido (#17, 26/11): o silêncio de aquecimento não conta e a duração bate")
+# `aquecido()` passa 20 ms de silêncio pelo reamostrador/codificador antes das threads de captura, para o 1º feed
+# de verdade (os ~10 s retidos pelo alinhamento) não segurar a GIL por ~1,3 s com a CPU cheia.
+p5 = OUT / "t_aquecido.mp3"
+w = reco.MP3Writer(p5, CAP, reco.OUT_SR, reco.OUT_CH, reco.MP3_BR).aquecido()
+check("aquecido() devolve o próprio escritor e não conta amostras", w.samples == 0, f"{w.samples} amostras")
+check("o aquecimento de fato passou pelo codificador (pts avançou)", w._pts > 0, f"pts {w._pts}")
+wf = reco.MP3Writer(OUT / "t_aq_falha.mp3", CAP, reco.OUT_SR, reco.OUT_CH, reco.MP3_BR)
+class _Quebrado:                                           # reamostrador que falha: o aquecimento não pode deixar `samples` sujo
+    def resample(self, *_a):
+        raise RuntimeError("falha de teste")
+wf._rs = _Quebrado()
+wf.aquecido()
+check("aquecimento que falha não deixa amostras contadas", wf.samples == 0, f"{wf.samples} amostras")
+wf._rs = None
+wf._cont.close(); wf._cont = None
+(OUT / "t_aq_falha.mp3").unlink(missing_ok=True)
+r = reco.DualRecorder()
+r._writer = w                                              # nada alimentado: segue «nada capturado»
+try:
+    r.stop()
+    check("sem áudio de verdade continua NoAudioCaptured", False, "não levantou")
+except reco.NoAudioCaptured:
+    check("sem áudio de verdade continua NoAudioCaptured", True)
+check("o arquivo de um escritor sem áudio é descartado", not p5.exists())
+w = reco.MP3Writer(p5, CAP, reco.OUT_SR, reco.OUT_CH, reco.MP3_BR).aquecido()
+SECS5 = 5
+pos = 0
+while pos < SECS5 * CAP:
+    n = min(BLK, SECS5 * CAP - pos)
+    w.feed(tone(440, n, start=pos), tone(1500, n, start=pos))
+    pos += n
+w.close()
+declared, arr = read_mp3(p5)
+extra = declared - SECS5
+check("duração = gravada + ~20 ms do aquecimento", 0.015 < extra < 0.1, f"declarada {declared:.3f}s para {SECS5}s")
+check("L e R seguem separados depois do aquecimento",
+      abs(band_peak(arr[0][4096:20480]) - 440) < 15 and abs(band_peak(arr[1][4096:20480]) - 1500) < 15)
+check("os dois canais têm o mesmo silêncio no começo", np.abs(arr[:, :64]).max() < 0.02,
+      f"pico nos 1ºs 64 quadros {float(np.abs(arr[:, :64]).max()):.4f}")
+
+for f in ("t_writer.mp3", "t_aquecido.mp3"):
     (OUT / f).unlink(missing_ok=True)
 print(f"\n{'TUDO OK' if not fails else 'FALHAS: ' + ', '.join(fails)}\n")
 sys.exit(1 if fails else 0)

@@ -57,10 +57,10 @@ global (sem pedido) vai **sem** `id`; o casco testa `event` antes de `id`.
 | `rec.stop` | `{}` | `{path, duration_s, auto:null\|"final_pass"\|"nota"}` (estado `stopped`) | `state` | 30 s (drena o ao vivo) |
 | `rec.set_gain` | `{mic?, sys?}` (0 a 10) | `{applied}`: só o gravador, sem gravar config (arrasto) | — | 60 s |
 | `rec.conclude` | `{action}`: `save`, `delete`, `transcribe`, `transcribe_delete`, `final_pass`, `nota` | `save`: `{path}`; `delete`: `{path, deleted}`; `transcribe*`: `{txt, deleted}`; `final_pass`: `{txt, text}`; `nota`: `{md}` | `progress` (com `id`), `state` | 12 h com transcrição; 60 s em `save`/`delete` |
-| `transcribe.file` | `{path}` | `{txt}` (`with_suffix(".txt")`, literal `(no content recognized)` se vazio) | `progress` | 12 h |
+| `transcribe.file` | `{path}` | `{txt, fonte}` (`with_suffix(".txt")` da `fonte`, literal `(no content recognized)` se vazio; `fonte` = o `x_alinhado.mp3` quando o par existe, senão o `path`) | `progress` | 12 h |
 | `transcribe.cancel` | `{}` | `{found}`; o pedido em curso responde `cancelled` na fronteira do próximo grupo de VAD | — | 60 s |
-| `library.list` | `{}` | `{folder, items:[{name, path, mtime, bytes, duration_s\|null, txt\|null, resumo\|null}]}` (mais novo primeiro) | — | 60 s |
-| `library.search` | `{q}` | `{q, items}`: nome ou conteúdo do `.txt` (`x.txt` ou `x.mp3.txt`), `casefold` | — | 60 s |
+| `library.list` | `{}` | `{folder, items:[{name, path, mtime, bytes, duration_s\|null, txt\|null, alinhado\|null, resumo\|null}]}` (mais novo primeiro; `alinhado` = o `x_alinhado.mp3` do par, e então `txt` é o dele, se já tiver) | — | 60 s |
+| `library.search` | `{q}` | `{q, items}`: nome ou conteúdo do `.txt` (`x.txt` ou `x.mp3.txt`; com par, o do alinhado), `casefold` | — | 60 s |
 | `library.delete` | `{path}` | `{path, deleted}`: só áudio da pasta da biblioteca, à Lixeira; `.txt` e `.resumo.md` ficam | — | 60 s |
 | `convert.extract_mp3` | `{path}` | `{path, src_bytes, dst_bytes}` (MP3 16 kHz mono) | `progress` (`pct` inteiro, `text:null`) | 2 h |
 | `resumo.ia` | `{path}` (o áudio) | `{path (.resumo.md), existia}`; `existia:true` = já havia, o casco abre | `progress` | 960 s |
@@ -91,7 +91,9 @@ Notas por comando:
   depois do `.txt` salvo, e cancelado ou erro preserva o mp3. `nota` grava `<nome>.md` em `nota_dir`
   (ou na pasta de saída) e manda o mp3 à Lixeira; erro preserva o mp3.
 - `transcribe.file`: `busy` se já há transcrição (um `pipe.generate` por vez); diarização e AEC só em
-  gravação do Reco (etiqueta `reco` no nome) e conforme o config.
+  gravação do Reco (etiqueta `reco` no nome) e conforme o config. Com o par `x_alinhado.mp3` ao lado
+  (o que o `tools/alinhar_gravacao.py` escreve), o pedido sobre `x.mp3` transcreve o alinhado e grava
+  `x_alinhado.txt`; `fonte` diz o áudio usado e o `x.txt` do original nunca é regravado (#21, E3b).
 - `resumo.ia`: `claude -p <prompt> --model sonnet` (flag cravada) com a transcrição no stdin;
   `claude_missing` sem o `claude` no PATH (herdado do casco), `not_found` sem `.txt`, `busy` com outro
   resumo.

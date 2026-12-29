@@ -70,7 +70,7 @@ export interface EngineError { code: string; detail: string }
 export interface EngineEvent { v?: number; id?: string; event: string; [k: string]: unknown }
 export interface EngineStatus { running: boolean; [k: string]: unknown }
 export interface Conclusao { action: string; ok: boolean; data?: Record<string, unknown>; error?: EngineError }
-export interface ItemProto { name: string; path: string; mtime: number; bytes: number; duration_s: number | null; txt: string | null; resumo: string | null }
+export interface ItemProto { name: string; path: string; mtime: number; bytes: number; duration_s: number | null; txt: string | null; alinhado?: string | null; resumo: string | null }
 export interface DispProto { devs: { id: string; name: string }[]; console: string | null; comm: string | null }
 export interface DevicesProto {
   microphone: DispProto; speaker: DispProto;

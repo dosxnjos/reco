@@ -3,7 +3,8 @@
 `list` espelha `_lib_scan_thread` (reco.py:4492-4529): `AUDIO_EXTS` da pasta de saída, `mtime`
 decrescente, duração do container com cache por `(path, mtime)`. Correção sobre o app: a transcrição é
 `x.txt` e, se faltar, `x.mp3.txt` (a regra de `tools/transcrever.py`); o app só olhava a primeira e
-deixava transcrições invisíveis (ARMADILHAS § a biblioteca não enxerga). `delete` (F2-D15) só aceita
+deixava transcrições invisíveis (ARMADILHAS § a biblioteca não enxerga). Com o par `x_alinhado.mp3` no
+disco, o texto do original vem do alinhado (`par_alinhado`, issue #21 E3b). `delete` (F2-D15) só aceita
 áudio de dentro da pasta da biblioteca e manda só o áudio à Lixeira; `.txt` e `.resumo.md` ficam.
 """
 from __future__ import annotations
@@ -25,12 +26,31 @@ def folder(reco) -> Path:
     return Path(cfg["output_dir"]) if cfg.get("output_dir") else reco.default_output_dir()
 
 
-def txt_for(p: Path) -> Path | None:
-    """`x.txt` (app) ou, se faltar, `x.mp3.txt` (`tools/transcrever.py` fora da pasta do app)."""
+def par_alinhado(p: Path) -> Path | None:
+    """O `x_alinhado.mp3` que `tools/alinhar_gravacao.py` escreve ao lado de `x.<ext>`, se existir.
+
+    Existindo o par, o alinhado é a fonte do texto (§ 6.6 de roadmap/2026-08-21-salto-de-alinhamento-sob-
+    carga.md, issue #21 E3b): a transcrição, a busca e o resumo do original vão por ele, e o
+    `transcribe.file` do original transcreve o alinhado. Nada se apaga nem se esconde: o original e o
+    alinhado seguem na lista, e o `.txt` velho do original fica no disco."""
+    if p.stem.endswith("_alinhado"):
+        return None
+    alinhado = p.with_name(p.stem + "_alinhado.mp3")
+    return alinhado if alinhado.is_file() else None
+
+
+def _txt_proprio(p: Path) -> Path | None:
     for cand in (p.with_suffix(".txt"), p.with_name(p.name + ".txt")):
         if cand.is_file():
             return cand
     return None
+
+
+def txt_for(p: Path) -> Path | None:
+    """A transcrição que vale para `p`: a do `x_alinhado.mp3`, se o par existir e já tiver texto; senão a
+    própria. Em cada um, `x.txt` (app) ou, se faltar, `x.mp3.txt` (`tools/transcrever.py`)."""
+    alinhado = par_alinhado(p)
+    return (_txt_proprio(alinhado) if alinhado else None) or _txt_proprio(p)
 
 
 def _duration(p: Path, mtime: float) -> float | None:
@@ -55,11 +75,13 @@ def _item(p: Path) -> dict | None:
     except OSError:
         return None                       # sumiu entre o listdir e o stat
     txt = txt_for(p)
+    alinhado = par_alinhado(p)
     resumo = p.with_suffix(".resumo.md")
     dur = _duration(p, st.st_mtime)
     return {"name": p.name, "path": str(p), "mtime": st.st_mtime, "bytes": st.st_size,
             "duration_s": None if dur is None else round(dur, 3),
             "txt": str(txt) if txt else None,
+            "alinhado": str(alinhado) if alinhado else None,
             "resumo": str(resumo) if resumo.is_file() else None}
 
 
