@@ -91,10 +91,7 @@ def pecas() -> None:
     checa(vad.duvidosos(vol, voz) == [(0, 3 * SR), (9 * SR, 10 * SR), (12 * SR, 13 * SR)],
           "o que só o volume aceita vira pedaço duvidoso (de 1 s para cima)")
     plano = vad.planejar(vol, voz, 3.0)
-    checa([d for _, d in plano] == [True, False, True] and len(plano[2][0]) == 2,
-          "plano em ordem do áudio, duvidosos vizinhos numa chamada só", str(plano))
-    muitos = vad.juntar_duvidosos([([(i * 20 * SR, (i * 20 + 10) * SR)], True) for i in range(5)])
-    checa([len(g) for g, _ in muitos] == [2, 2, 1], "a chamada juntada não passa de 28 s", str(muitos))
+    checa([d for _, d in plano] == [True, False, True, True], "plano em ordem do áudio", str(plano))
     checa(vad.planejar(vol, None, 3.0) == [(g, False) for g in vad.agrupar_segmentos(vol, SR, 3.0)],
           "sem Silero o plano é o corte por volume de sempre")
     checa(vad.plano_espera([], None, 100) == [([(0, 100)], False)] and vad.plano_espera([], [], 100) == [],

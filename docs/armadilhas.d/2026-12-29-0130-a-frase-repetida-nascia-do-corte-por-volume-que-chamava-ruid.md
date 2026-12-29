@@ -14,8 +14,6 @@ para ele, e as últimas palavras inventadas iam como contexto para a janela segu
 - Trecho que só o volume aceita **não é jogado fora**: vai sozinho e sem contexto, e só o enchimento
   conhecido é descartado. Jogar fora perde fala baixa ou sussurrada.
 - Grupo com poucos quadros firmes (`MIN_FIRMES`) recebe o mesmo tratamento: foi onde o enchimento sobrou.
-- Esses pedaços vizinhos vão **juntos** numa chamada (até 28 s) e um laço neles não é refeito: um a um,
-  ruído de fundo multiplicava as chamadas e uma gravação de 5 min levava mais de uma hora.
 - Limiar 0,35/0,20 com histerese. Com 0,5 a fala baixa sumia.
 - Janela em laço é refeita **sem contexto** antes de descartar; se insistir, o texto ganha
   `[trecho não transcrito, mm:ss a mm:ss]` em vez de um buraco calado.
