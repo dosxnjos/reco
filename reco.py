@@ -2057,17 +2057,17 @@ class OVTranscriber:
     # GenAI pipeline doesn't provide it.
     TEMPERATURAS = (0.2, 0.4, 0.6)
 
-    def _generate_sem_loop(self, pipe, cfg, window):
+    def _generate_sem_loop(self, pipe, cfg, window, uma_vez=False):
         """Transcribe one window, redoing it with rising temperature while the
-        result looks like a loop. Returns (res, texto) — texto empty if every
-        attempt degenerated, in which case dropping the window is the right
-        outcome: no text beats 147 repetitions. Before dropping, everything is
-        tried once more without the context (`initial_prompt`): the context is
-        what usually keeps a window stuck in the loop."""
+        result looks like a loop. Returns (res, texto), empty if every attempt
+        degenerated: no text beats 147 repetitions. Before dropping, all is tried
+        once more without context, which usually keeps a window stuck."""
         res = pipe.generate(window, cfg)
         txt = self._texto_de(res)
         if not self._degenerado(txt):
             return res, txt
+        if uma_vez:                     # pedaço duvidoso: laço em ruído não vale refazer (lento)
+            return None, ""
         for temp in self.TEMPERATURAS:
             if self._cancel.is_set():
                 break
@@ -2215,8 +2215,8 @@ class OVTranscriber:
             rms = float(np.sqrt(np.mean(window ** 2))) if window.size else 0.0
             if rms >= self.SILENCE_RMS:        # skip near-silence (no hallucinations)
                 cfg.initial_prompt = (contexto or "") if usar_contexto and not duvidoso else ""
-                res, txt_ok = self._generate_sem_loop(pipe, cfg, window)
-                if duvidoso:                   # nunca alimenta o contexto; enchimento e laço saem calados
+                res, txt_ok = self._generate_sem_loop(pipe, cfg, window, uma_vez=duvidoso)
+                if duvidoso:                  # nunca alimenta o contexto; enchimento e laço saem calados
                     if res is not None and not vad.so_enchimento(txt_ok):
                         segs += self._falas_de(res, txt_ok, off)
                 elif res is None:              # degenerate in every attempt
@@ -2504,7 +2504,7 @@ class LiveTranscriber:
             cfg = self._tr._gen_cfg(pipe, self._lang)
             usar_contexto = (device != "NPU")   # initial_prompt estoura o decoder da NPU
             cfg.initial_prompt = (self._contexto[canal] or "") if usar_contexto and not duvidoso else ""
-            res, txt = self._tr._generate_sem_loop(pipe, cfg, window)
+            res, txt = self._tr._generate_sem_loop(pipe, cfg, window, uma_vez=duvidoso)
         except Exception as e:
             print(f"[live] transcrição falhou, rascunho segue sem esse trecho: {e}")
             return

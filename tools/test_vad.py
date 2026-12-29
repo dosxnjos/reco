@@ -127,6 +127,9 @@ def sem_voz() -> None:
     pipe = Pipe(lambda prompt, temp: "E aí")
     checa(canal_lote(pipe, audio, []) == [] and len(pipe.chamadas) == 1,
           "recusado pelo Silero e enchimento: tenta uma vez, sem contexto, e não entra", str(pipe.chamadas))
+    pipe = Pipe(lambda prompt, temp: LACO)
+    checa(canal_lote(pipe, audio, []) == [] and len(pipe.chamadas) == 1,
+          "pedaço duvidoso em laço: uma tentativa só, sem aviso", f"{len(pipe.chamadas)} chamadas")
     pipe = Pipe(lambda prompt, temp: "número quarenta e dois")
     checa([t for _, t in canal_lote(pipe, audio, [])] == ["número quarenta e dois"],
           "recusado pelo Silero com fala: não some calado")
