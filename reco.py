@@ -38,7 +38,7 @@ from aec_guarda import sem_piora                 # régua local da rede do cance
 IS_FROZEN = getattr(sys, "frozen", False)   # running as a PyInstaller .exe?
 APP_NAME    = "Reco"
 APP_TITLE   = "Reco"
-APP_VERSION = "0.3.0"     # = tauri.conf.json: o motor compara o release Latest com este número
+APP_VERSION = "0.3.3"    # = tauri.conf.json: o motor compara o release Latest com este número
 GITHUB_REPO = "dosxnjos/reco"
 
 # ── Theme ─────────────────────────────────────────────────────────────────────
@@ -760,7 +760,6 @@ class MP3Writer(TravaEscrita):     # feed/close/discard sob trava: captura.Trava
     ~11 s of waiting for 20 min of audio (growing linearly), plus ~2.8 GB of RAM
     for a 2-hour meeting. Encoding as the audio arrives makes stopping a flush —
     which is why OBS saves instantly while doing far more work.
-
     feed() takes equal-length float32 blocks of both channels at `in_sr`. Gain is
     applied per block, so moving a slider changes the audio from that moment on
     (it used to be baked in at save time, i.e. retroactively over the whole file)."""
@@ -1056,7 +1055,7 @@ def cancel_echo(mic: "np.ndarray", ref: "np.ndarray",
     -20 dB; suppressing to zero makes the silence sound robotic.
 
     Offline, pure numpy/scipy. A near no-op if `ref` carries no energy."""
-    if mic.size == 0 or ref.size == 0:
+    if min(mic.size, ref.size) < nfft:      # vazio ou menor que 1 quadro da FFT (resto de janela/fala curta): o stft quebra; nada a cancelar
         return mic
     try:
         from scipy.signal import stft, istft

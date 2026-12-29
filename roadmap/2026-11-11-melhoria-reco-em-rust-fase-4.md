@@ -222,7 +222,7 @@
    - Com os dois apps fechados, antes de instalar: as checagens que gravam do bloco "Herdado da Fase 3" (acima); depois
      de instalar, o resto daquele bloco, antes do passo 10.
    - Antes de tudo: `Get-Process | ? Path -like '*\Reco*\*'` → vazio (pega `dist\Reco\Reco.exe`, a reserva e a pasta `Reco Novo`).
-     Se não vier vazio, pedir ao Gabriel que saia pela bandeja: a sessão nunca mata app em uso (pode estar gravando).
+     Se não vier vazio, pedir ao Gabriel que saia pela bandeja: a sessão nunca mata app em uso (pode estar gravando) «superado em 24/11: respondida em 12/11 (passo 9 [x]; app fechado pela bandeja e Reco instalado)».
    - Nota (2026-11-12, revisão): com os apps fechados e antes de instalar, recopiar o config para a reserva (o velho o
      grava a cada ajuste): `Copy-Item "$env:USERPROFILE\.reco_config.json" "$env:LOCALAPPDATA\Reco-reserva\reco_config.json"`
      e conferir por `Get-FileHash` nos dois (iguais).
@@ -410,6 +410,9 @@
     **reprova se:** rc ≠ 0 ou `FALHOU`. Erro de GPU indisponível: repetir com o app fechado para separar disputa de GPU
     (o motor aquecido segura ~1,35 GB, ARMADILHAS) de regressão; se só falha com o app aberto, vira armadilha.
     - O `--forcar` é obrigatório: sem ele, um `.txt` antigo dá "pulado" com rc 0 e a prova passa sem transcrever.
+    - 17/11: a primeira metade vai no roteiro da 0.3.1 (`roadmap/2026-11-17-release-0.3.1.md`, com voz sintética do
+      Windows no lugar do `temp/ouvido`, que não existe mais). A segunda espera a G1 (gravação real de ≥ 60 min com
+      o som do PC), que ainda não existe.
 
 ### D. Documentação e fechamento
 
@@ -435,14 +438,14 @@
     **reprova se:** passa de 6144 bytes (hoje 5210) ou o texto cresce sem tirar nada.
     - Ponto que não pode faltar: mexer no `reco.py` agora exige os dois builds, porque o motor importa o `reco`
       e a reserva é o próprio `reco.py` congelado. Porquê e detalhe vão para `docs/ARQUITETURA.md`, não para cá.
-23. [ ] Armadilhas novas, uma por pegadinha confirmada nesta fase, só por `python tools/visoes.py novo "título"`. — **prova:** `python tools/visoes.py validar docs/armadilhas.d/<os novos>` → rc 0 e `git status --short docs/armadilhas.d` lista os novos
+23. [x] (feito até o release 0.3.0 de 16/11; marcado em 17/11) Armadilhas novas, uma por pegadinha confirmada nesta fase, só por `python tools/visoes.py novo "título"`. — **prova:** `python tools/visoes.py validar docs/armadilhas.d/<os novos>` → rc 0 e `git status --short docs/armadilhas.d` lista os novos
     **reprova se:** `docs/ARMADILHAS.md` foi editado à mão, ou uma pegadinha do relatório ficou sem entrada.
     - Candidatas já vistas: o `Reco.lnk` dividido entre instalador e app velho; o mutex do plugin não é o do app
       velho; a pasta do instalador é a dos modelos; o que mais aparecer nos passos 9 a 19.
-24. [ ] Hub `C:\Dev\cerebro\projetos\reco.md` por `Edit` ancorado (abertura, "Estado agora", "Roadmaps em voo") e fragmento do diário. — **prova:** `python C:/Dev/cerebro/scripts/compilar_fragmentos.py diario --escrever` → rc 0 e a página do dia cita a Fase 4
+24. [x] (feito em 16/11; marcado em 17/11) Hub `C:\Dev\cerebro\projetos\reco.md` por `Edit` ancorado (abertura, "Estado agora", "Roadmaps em voo") e fragmento do diário. — **prova:** `python C:/Dev/cerebro/scripts/compilar_fragmentos.py diario --escrever` → rc 0 e a página do dia cita a Fase 4
     **reprova se:** o hub ainda diz "Tkinter" como o app em uso, ou o fragmento não aparece na página gerada.
     - Fragmento: `C:\Dev\cerebro\pessoal\diario\<AAAA-MM-DD>\<HHMM>-<sid8>-reco-rust-fase-4.md`, `projeto: reco`, sem host nem segredo.
-25. [ ] Relatório no sidecar e commit por pathspec (nunca `git add -A`, nunca `--no-verify`). — **prova:** `git -C C:/Dev/Reco status --short` → nada da fase fora do commit
+25. [x] (feito em 16/11; marcado em 17/11) Relatório no sidecar e commit por pathspec (nunca `git add -A`, nunca `--no-verify`). — **prova:** `git -C C:/Dev/Reco status --short` → nada da fase fora do commit
     **reprova se:** sobra arquivo da fase sem commit, ou o pre-commit foi pulado.
     - `git add tools/paridade.py docs/TOOLS.md docs/ARQUITETURA.md docs/_INDICE.md README.md docs/screenshot.png CLAUDE.md docs/armadilhas.d/<novos> app/src-tauri/tauri.conf.json roadmap/2026-11-11-melhoria-reco-em-rust.d/<relatório>`.
     - Nota (2026-11-12, revisão): `tools/test_paridade.py`, `engine/reco_engine/__init__.py` (motor 0.3.0),
@@ -515,7 +518,7 @@ As 6 gravações de F4-D1:
 - G4: ≥ 10 min com o ao vivo ligado: P10 e a passada final.
 - G5 e G6: uso livre da semana (o que aparecer); uma delas ≤ 10 min entra no byte a byte.
 
-## Pendente (dono: gabriel)
+## Pendente (dono: gabriel) «superado em 24/11: respondida em 16/11 (aprovo e publicação, release v0.3.0 no ar)»
 
 - **Aprovar a troca.** Usar o app novo como app do dia a dia por pelo menos 5 dias úteis, com as 6 gravações de
   F4-D1, e dizer "aprovo" ou o que falta. Sem isso a Fase 5 não começa e o app velho segue como reserva.
@@ -536,7 +539,7 @@ As 6 gravações de F4-D1:
 - Não apaga o app velho, o `build.ps1`, o `reco.spec` nem o `tray.py` (Fase 7). O `reco.py` não cresce.
 - Não mexe na sentinela da central que lê `"(no content recognized)"` no `reco.py` (Fase 7).
 - Não muda nome de arquivo, formato do MP3, config nem o contrato do `tools/transcrever.py` (D6, D8).
-- Não publica release, não cria tag e não liga CI sem o "sim" do Gabriel.
+- Não publica release, não cria tag e não liga CI sem o "sim" do Gabriel «superado em 24/11: publicar e tag, sim dado em 16/11 (Pode publicar; release v0.3.0 no ar); ligar CI é técnico, quem-decide.md».
 - Não roda os dois apps juntos para comparar (D7); a comparação é sempre pelo disco.
 
 ## Gatilho que fecha
