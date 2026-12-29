@@ -3,7 +3,7 @@
 A gravação de 9 min de 26/11 15:04 não transcrevia: `[erro] noverlap must be less than nperseg`. O resto de uma janela
 (ou uma fala curta recortada pelo VAD) chegava ao `cancel_echo` com 640 amostras, menos que `nfft`=1024, e o `stft` do
 scipy quebrava, derrubando a transcrição inteira. Agora o pedaço curto volta como entrou (não há eco a cancelar em
-40 ms) e o resto da gravação segue.
+menos de 64 ms) e o resto da gravação segue.
 
     python tools/test_aec_curto.py
 """

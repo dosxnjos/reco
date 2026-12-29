@@ -11,7 +11,7 @@ input length = 640`). Nada de áudio perdido; só o texto não saía.
 (`window = audio[i:i + step]`) e, no caminho com VAD, um grupo de fala curto recortado (`np.concatenate` das `partes`). Uma
 exceção ali derruba a transcrição inteira, não só o pedaço.
 
-**O que fazer:** `cancel_echo` volta o mic como entrou quando `min(mic.size, ref.size) < nfft` (40 ms a 16 kHz: não há eco a
+**O que fazer:** `cancel_echo` volta o mic como entrou quando `min(mic.size, ref.size) < nfft` (menos de 64 ms a 16 kHz: não há eco a
 cancelar). A guarda substitui a de pedaço vazio, sem linha a mais no `reco.py`. Prova sem som: `tools/test_aec_curto.py`
-(reproduz o erro no master: 1, 640 e 1023 amostras). Se o erro voltar com outra mensagem do scipy, olhar primeiro se a
-referência (`ref`) tem o tamanho do mic.
+(com 1, 640 e 1023 amostras). Até 768 amostras o scipy diz `noverlap must be less than nperseg`; de 769 a 1023 a mensagem é
+outra (`operands could not be broadcast together`).
