@@ -1055,7 +1055,7 @@ def cancel_echo(mic: "np.ndarray", ref: "np.ndarray",
     -20 dB; suppressing to zero makes the silence sound robotic.
 
     Offline, pure numpy/scipy. A near no-op if `ref` carries no energy."""
-    if mic.size == 0 or ref.size == 0:
+    if min(mic.size, ref.size) < nfft:      # vazio ou menor que 1 quadro da FFT (resto de janela/fala curta): o stft quebra; nada a cancelar
         return mic
     try:
         from scipy.signal import stft, istft
