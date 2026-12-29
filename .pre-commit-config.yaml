@@ -9,6 +9,9 @@ repos:
     rev: v6.0.0
     hooks:
       - id: check-added-large-files
+        # O único grande de propósito: o modelo de voz que vai no instalador (vad.py; 1,2 MB, MIT,
+        # sha256 59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b).
+        exclude: ^assets/vad/silero_vad_16k_op15\.onnx$
       - id: check-yaml
 
   # Teto de tamanho do CLAUDE.md (12/09/2026, overhaul do harness, eixo H.6 —

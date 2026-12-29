@@ -227,9 +227,12 @@ class Relogio:
             return chunk
         self.lag_max_ns = max(self.lag_max_ns, self.agora() - qpc)
         pos = self._quadros(qpc - self.t0)
-        salto = (pos - self.prox) if self.prox is not None else 0
-        if abs(salto) <= TOLERANCIA_S * self.sr:        # imprecisão do horário: não é buraco
-            salto = 0
+        if self.prox is None:                           # o anterior veio sem horário: não há com quem
+            salto = self.pend                           # comparar, e o inventado não corta áudio real
+        else:
+            salto = pos - self.prox
+            if abs(salto) <= TOLERANCIA_S * self.sr:    # imprecisão do horário: não é buraco
+                salto = 0
         falta = salto - self.pend                       # os zeros que inventamos têm conta exata
         self.ult_falta = falta
         self.prox, self.pend = pos + nf, 0
@@ -251,6 +254,8 @@ class Relogio:
                 if self.ocioso is None:
                     self.ocioso = self.agora()
                 self.dormir(self.r.deviceperiod[1] / 4)
+                if self.r._capture_available_frames():      # chegou áudio enquanto dormia (máquina
+                    continue                                # carregada): lê, não inventa por cima
                 parando = self.parar is not None and self.parar.is_set()
                 if parando or (self.agora() - self.ocioso) / 1e9 > SILENCIO_S:
                     zeros = self._inventar(0.0 if parando else FOLGA_S)

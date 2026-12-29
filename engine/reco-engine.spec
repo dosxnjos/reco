@@ -24,8 +24,11 @@ for pkg in ("soundcard", "openvino", "openvino_genai", "openvino_tokenizers",
 # O OpenVINO acha os plugins de device pelo libs/cache.json.
 datas += collect_data_files("openvino", includes=["libs/cache.json"])
 
+# Silero VAD (vad.py): modelo de 1,2 MB que diz onde há voz; sem ele o motor volta ao corte por volume.
+datas += [(os.path.join(RAIZ, "assets", "vad"), "assets/vad")]
+
 hiddenimports += [
-    "reco", "tray", "i18n_pl", "i18n_prompts", "antiloop", "captura", "aec_guarda",
+    "reco", "tray", "i18n_pl", "i18n_prompts", "antiloop", "captura", "aec_guarda", "vad",
     "reco_engine", "reco_engine.server", "reco_engine.cli",
     "soundcard", "cffi", "_cffi_backend",
     "scipy.signal", "scipy.io",

@@ -42,6 +42,7 @@ SR = 16000
 FALA_S, PAUSA_S = 3.5, 1.5                        # 3,5 s de "fala" = um grupo (ALVO_ACUMULO_S = 3 s)
 ENCHIMENTO = "Valeu."
 OUTRO = SimpleNamespace(me=reco._spk_me(), them=reco._spk_them())
+reco.vad.detectar = reco.segmentar_por_vad   # o seno não é voz para o Silero: aqui «há voz» = há volume
 
 
 def amp(k: int) -> float:

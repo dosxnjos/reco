@@ -29,7 +29,7 @@ for pkg in ("soundcard", "openvino", "openvino_genai", "openvino_tokenizers",
 datas += collect_data_files("openvino", includes=["libs/cache.json"])
 
 hiddenimports += [
-    "i18n_pl", "i18n_prompts", "antiloop", "captura", "aec_guarda",
+    "i18n_pl", "i18n_prompts", "antiloop", "captura", "aec_guarda", "vad",
     "soundcard", "cffi", "_cffi_backend",
     "scipy.signal", "scipy.io",
     "openvino", "openvino_genai", "openvino_tokenizers",
@@ -53,7 +53,8 @@ a = Analysis(
                    ('logo/tray_rec.ico', 'logo'),
                    # máscaras PNG dos ícones Lucide (assets/icons_src/ NÃO entra —
                    # só a saída rasterizada, ver tools/gerar_icones.py).
-                   ('assets/icons', 'assets/icons')],
+                   ('assets/icons', 'assets/icons'),
+                   ('assets/vad', 'assets/vad')],   # Silero VAD (vad.py)
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
