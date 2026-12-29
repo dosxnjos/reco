@@ -200,6 +200,7 @@ class Canal:
 # ── Corte por volume (o caminho sem Silero) e a sobra dele ────────────────────
 _QUADRO_VOLUME_S = 0.03
 MIN_DUVIDOSO_S = 1.0        # sobra menor que isto, que o volume aceita e o Silero não, não se tenta
+JUNTA_S = 28.0              # teto de áudio de uma chamada de duvidosos juntados (janela do Whisper: 30 s)
 _ENCHIMENTO = re.compile(
     r"\b(?:e ai|muito obrigad[oa]|obrigad[oa]|tchau|valeu|ate a proxima|um abraco|um beijo|beijos?|"
     r"legendas? (?:pela|por) [\w ]*amara org|legendas?|inscreva se no canal|thank you(?: for watching)?|"
@@ -286,7 +287,22 @@ def planejar(volume: list, voz: list | None, alvo_s: float, sr: int = SR) -> lis
         return [(g, False) for g in agrupar_segmentos(volume, sr, alvo_s)]
     plano = [(g, fraco(g)) for g in agrupar_segmentos(voz, sr, alvo_s)]
     plano += [([p], True) for p in duvidosos(volume, voz, sr)]
-    return sorted(plano, key=lambda item: item[0][0][0])
+    return juntar_duvidosos(sorted(plano, key=lambda item: item[0][0][0]), sr)
+
+
+def juntar_duvidosos(plano: list, sr: int = SR, max_s: float = JUNTA_S) -> list:
+    """Duvidosos vizinhos (sem voz boa no meio) vão numa chamada só, até `max_s` de áudio. Cada chamada
+    ao Whisper custa uma janela inteira: um a um, o ruído de fundo multiplicava o tempo."""
+    saida, soma = [], 0
+    for grupo, duvidoso in plano:
+        n = sum(t - s for s, t in grupo)
+        if duvidoso and saida and saida[-1][1] and soma + n <= max_s * sr:
+            saida[-1] = (saida[-1][0] + grupo, True)
+            soma += n
+        else:
+            saida.append((grupo, duvidoso))
+            soma = n
+    return saida
 
 
 def plano_espera(volume: list, voz: list | None, n: int) -> list:
@@ -295,7 +311,7 @@ def plano_espera(volume: list, voz: list | None, n: int) -> list:
         return [(volume or [(0, n)], False)]
     plano = [(voz, fraco(voz))] if voz else []
     plano += [([p], True) for p in duvidosos(volume, voz)]
-    return sorted(plano, key=lambda item: item[0][0][0])
+    return juntar_duvidosos(sorted(plano, key=lambda item: item[0][0][0]))
 
 
 def so_enchimento(texto: str) -> bool:
