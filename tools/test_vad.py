@@ -81,6 +81,10 @@ def pecas() -> None:
 
     firme, frouxo = vad.trechos(probs((1, 0.9)), SR), vad.trechos(probs((1, 0.5)), SR)
     checa(not vad.fraco(firme) and vad.fraco(frouxo), "grupo sem voz firme é duvidoso")
+    checa([d for _, d in vad.planejar([], frouxo, 3.0)] == [True] and [d for _, d in vad.planejar([], frouxo, 0)] == [True]
+          and [d for _, d in vad.planejar([], firme, 3.0)] == [False], "a marca de voz fraca passa pelo agrupamento")
+    antes = vad.plano_espera([(0, 2 * SR), (5 * SR, 15 * SR)], [(5 * SR, 15 * SR)], 15 * SR)
+    checa([d for _, d in antes] == [True, False], "espera ao vivo sai na ordem do áudio", str(antes))
 
     vol = [(0, 10 * SR), (12 * SR, 13 * SR)]
     voz = [(3 * SR, 5 * SR), (int(5.5 * SR), 9 * SR)]
@@ -96,7 +100,7 @@ def pecas() -> None:
     for txt in ("E aí", "Obrigado. Obrigado.", " Thank you. ", "Tchau, tchau!",
                 "Legendas pela comunidade Amara.org"):
         checa(vad.so_enchimento(txt), f"enchimento sai: {txt!r}")
-    for txt in ("E aí ele confirmou o pedido", "Obrigado, segue o número 42", "Sim.", "Não."):
+    for txt in ("E aí ele confirmou o pedido", "Obrigado, segue o número 42", "Sim.", "Não.", "Да, конечно"):
         checa(not vad.so_enchimento(txt), f"fala fica: {txt!r}")
 
 

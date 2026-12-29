@@ -250,8 +250,9 @@ def agrupar_segmentos(segs: list, sr: int, alvo_s: float) -> list:
     if alvo_s <= 0:
         return [[s] for s in segs]
     grupos, atual, acc = [], [], 0.0
-    for s, t in segs:
-        atual.append((s, t))
+    for seg in segs:
+        s, t = seg
+        atual.append(seg)           # o próprio objeto: o Trecho leva os quadros firmes (`fraco`)
         acc += (t - s) / sr
         if acc >= alvo_s:
             grupos.append(atual)
@@ -293,13 +294,14 @@ def plano_espera(volume: list, voz: list | None, n: int) -> list:
     if voz is None:
         return [(volume or [(0, n)], False)]
     plano = [(voz, fraco(voz))] if voz else []
-    return plano + [([p], True) for p in duvidosos(volume, voz)]
+    plano += [([p], True) for p in duvidosos(volume, voz)]
+    return sorted(plano, key=lambda item: item[0][0][0])
 
 
 def so_enchimento(texto: str) -> bool:
     """True se o texto é só frase que o Whisper inventa em cima de ruído (ou vazio)."""
-    limpo = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
-    limpo = " ".join(re.sub(r"[^a-z0-9]+", " ", limpo).split())
+    limpo = "".join(c for c in unicodedata.normalize("NFKD", texto.lower()) if not unicodedata.combining(c))
+    limpo = " ".join(re.sub(r"[\W_]+", " ", limpo).split())    # outro alfabeto é fala, não vazio
     return not _ENCHIMENTO.sub("", limpo).strip()
 
 
