@@ -42,7 +42,7 @@ SR = 16000
 FALA_S, PAUSA_S = 3.5, 1.5                        # 3,5 s de "fala" = um grupo (ALVO_ACUMULO_S = 3 s)
 ENCHIMENTO = "Valeu."
 OUTRO = SimpleNamespace(me=reco._spk_me(), them=reco._spk_them())
-
+reco.vad.probabilidades = lambda audio: None   # sem Silero: aqui se prova a guarda de texto, não o filtro de voz
 
 def amp(k: int) -> float:
     return 0.02 + 0.004 * k
@@ -143,8 +143,8 @@ def main() -> int:
 
     # 6. trecho que começa com o enchimento e segue com fala: só as cópias saem, a fala fica
     me = [(1.0, ENCHIMENTO), (2.0, ENCHIMENTO), (3.0, ENCHIMENTO), (4.0, f"{ENCHIMENTO} e aqui segue uma frase real")]
-    checa(reco.OVTranscriber._merge(me, []) == f"{OUTRO.me}: " + " ".join([ENCHIMENTO] * 3) + " e aqui segue uma frase real",
-          "trecho misto: sai só a cópia, a fala fica")
+    checa(reco.OVTranscriber._merge(me, []) == f"{OUTRO.me}: " + " ".join([ENCHIMENTO] * 2) + " e aqui segue uma frase real",
+          "trecho misto: sai só a cópia (enchimento fica com duas), a fala fica")
 
     # 7. número ditado em dígitos fica inteiro (código, telefone); com vírgula também
     me = [(1.0, "o código é 0 0 0 0 7"), (2.0, "e o outro é 1, 1, 1, 1, 2")]
@@ -161,8 +161,8 @@ def main() -> int:
 
     # 9. caminho sem diarização (OV e MLX: `texto_corrido` sobre trechos `(início, texto)`), com remoção de verdade
     segs = [(1.0, "começo do áudio"), *[(2.0 + k, ENCHIMENTO) for k in range(5)], (8.0, "e o fim do áudio")]
-    checa(reco.texto_corrido(segs) == "\n".join(["começo do áudio", *[ENCHIMENTO] * 3, "e o fim do áudio"]),
-          "sem diarização: sai a 4a e a 5a cópia, uma linha por trecho")
+    checa(reco.texto_corrido(segs) == "\n".join(["começo do áudio", *[ENCHIMENTO] * 2, "e o fim do áudio"]),
+          "sem diarização: sai da 3a cópia de enchimento em diante, uma linha por trecho")
 
     print(f"eco entre janelas: falhas {len(falhas)}")
     return 1 if falhas else 0

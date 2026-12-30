@@ -355,5 +355,25 @@ x, rel = cenario([normal(i) for i in range(600)], 5.5, classe=WasapiMarcado)
 ok(rel.n_descont == 0 and not rel.descont, "A2 avisos: sem marca nenhuma, nada anotado")
 x, rel = cenario([normal(i) for i in range(600)], 5.5)
 ok(rel.n_descont == 0, "A2 avisos: WASAPI sem o atributo (fake antigo) nao quebra o Relogio")
+# 8) pacote sem horario (TIMESTAMP_ERROR) seguido de silencio longo: os zeros inventados no silencio nao podem
+# virar corte no audio real que vem depois (achado da revisao do reco#40)
+class WasapiSemHora(Wasapi):
+    def pacote(self, r):
+        chunk, qpc = super().pacote(r)
+        return chunk, None if int(chunk[0]) == 99 else qpc
+
+
+x, rel = cenario([normal(i) for i in range(1100) if not 100 <= i < 1000], 10.9, classe=WasapiSemHora)
+ok(rel.cortados == 0, f"A2 sem horario antes do silencio: nada de audio real cortado ({rel.cortados})")
+# 9) leitor preso dentro do sono (maquina carregada) com o audio ja no buffer: le o que chegou, nao inventa por cima
+ent = [normal(i) for i in range(10)] + [(2400 * MS, i) for i in range(150, 230)]
+w = Wasapi(ent)
+rel = captura.Relogio(w, None, pacote=w.pacote, agora=lambda: w.t,
+                      dormir=lambda s: w.avanca(2.4 if 2.0e9 < w.t < 2.4e9 else s))
+w._record_chunk = rel
+while w.t < 2.45e9:
+    _mf._Recorder.record(w, 1024)
+ok(rel.cortados == 0 and rel.esperas == 0,
+   f"A2 sono esticado com audio no buffer: nada inventado nem cortado ({rel.esperas}/{rel.cortados})")
 print(f"captura: falhas {falhas}")
 sys.exit(1 if falhas else 0)

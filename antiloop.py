@@ -22,6 +22,8 @@ o prompt ou o refazer de uma janela, e isso muda o texto de TODAS as janelas seg
   de uma gravação de 106 min, com frases reais trocadas e perdidas;
 - refazer sem prompt a janela barrada: nos dois casos conferidos, o texto que voltava no canal do
   mic era a fala do interlocutor vazando no mic, atribuída a "Eu".
+  Desde a 0.3.4 o `vad.ouvir` refaz sem prompt só a janela que já seria descartada (laço) ou que tem
+  voz firme e só voltou enchimento: o risco do vazamento no mic continua e se confere lendo o canal.
 Teste sem hardware: `python tools/test_eco_janelas.py`.
 
 Filtro de escrita (issue dosxnjos/reco#34): numa língua de escrita latina (pt, en, pl, as do app),
@@ -30,12 +32,20 @@ gravação longa só de mic). `na_escrita` tira desse trecho a letra que não é
 larga, 。、「」); o trecho que fica sem letra nem dígito sai, e o trecho só de pontuação também. Letra
 latina nunca sai. Roda dentro do `sem_eco`, ANTES da conta de cópias: depois dela, tirar o trecho
 encostaria cópias que ela contou separadas e deixaria passar mais de 3 seguidas (medido no #31).
-Sem `lingua` (ou outra língua, como `transcrever.py --lang ja`) não há filtro. Não resolve o
-enchimento em português que sobra em trincas: esse continua (o critério do `sem_eco` é mais de 3).
+Sem `lingua` (ou outra língua, como `transcrever.py --lang ja`) não há filtro.
+
+Enchimento (0.3.4): as frases que o Whisper inventa em cima de ruído («E aí», «Obrigado») têm teto
+menor, `ENCHIMENTO_MAX` seguidas, comparadas sem acento nem pontuação (`sem_trinca`).
 """
+import re
 import unicodedata
 
 REPETICOES_MAX = 3      # o mesmo n-grama seguido mais vezes que isso = loop (régua da issue)
+ENCHIMENTO_MAX = 2      # cópias seguidas que ficam de uma frase de enchimento
+_ENCHIMENTO = re.compile(
+    r"\b(?:e ai|muito obrigad[oa]|obrigad[oa] por assistir(?: ao video)?|obrigad[oa]|tchau|valeu|ate a proxima|um abraco|um beijo|beijos?|"
+    r"legendas? (?:pela|por) [\w ]*amara org|legendas?|inscreva se no canal|thank you(?: for watching)?|"
+    r"thanks(?: for watching)?|you|bye)\b")
 CAUDA_PALAVRAS = 40     # quanto da fala a guarda lembra (8 palavras x 4 repetições = 32)
 LINGUAS_LATINAS = {"pt", "en", "pl"}   # as do app (`App._whisper_lang`); outra língua passa sem filtro
 LATINAS_SEM_NOME = set("ªºµ")          # letras do texto latino sem "LATIN" no nome Unicode ("1º", "2ª")
@@ -72,6 +82,42 @@ def na_escrita(texto: str, lingua: str | None) -> str:
     if not any(c.isalnum() for w in ws for c in w):
         return ""
     return " ".join(ws) if mudou else texto
+
+
+def _normal(texto: str) -> str:
+    """Minúsculas, sem acento nem pontuação: «E aí,» e «e ai» são a mesma coisa. O verbo «é» sozinho
+    não perde o acento para «é aí» (fala) não virar «e aí» (enchimento)."""
+    texto = re.sub(r"\bé\b", "eh", unicodedata.normalize("NFC", texto.lower()))
+    limpo = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[\W_]+", " ", limpo).split())     # outro alfabeto é letra, não some
+
+
+def so_enchimento(texto: str) -> bool:
+    """True se o texto é só frase que o Whisper inventa em cima de ruído (ou vazio)."""
+    return not _ENCHIMENTO.sub("", _normal(texto)).strip()
+
+
+def sem_trinca(cauda: list[str], ws: list[str]) -> list[str]:
+    """As palavras novas `ws` sem a 3ª cópia seguida (em diante) de uma frase de enchimento, contando a
+    `cauda` já aceita (que não muda). Só sai enchimento; a fala em volta fica."""
+    tudo = cauda + ws
+    pares = [(i, n) for i, w in enumerate(tudo) if (n := _normal(w))]   # pontuação solta não separa cópias
+    fora: set[int] = set()
+    for tam in range(1, 9):
+        i = 0
+        while i + tam <= len(pares):
+            frase = [n for _, n in pares[i:i + tam]]
+            k = 1
+            while [n for _, n in pares[i + k * tam:i + (k + 1) * tam]] == frase:
+                k += 1
+            if k > ENCHIMENTO_MAX and _ENCHIMENTO.fullmatch(" ".join(frase)):
+                ini, fim = i + ENCHIMENTO_MAX * tam, i + k * tam
+                saem = [j for j, _ in pares[ini:fim] if j >= len(cauda)]
+                if saem:
+                    fora.update(saem)
+                    pares = [p for p in pares if p[0] not in fora]
+            i += 1
+    return [w for i, w in enumerate(tudo) if i >= len(cauda) and i not in fora]
 
 
 def _so_digitos(ng: list[str]) -> bool:
@@ -123,11 +169,14 @@ def sem_eco(itens: list[tuple], repeticoes_max: int = REPETICOES_MAX,
     for item in itens:
         base = cauda if item[1] == falante else []
         ws = item[-1].split()
-        if _corrida_longa(base + ws, len(base), repeticoes_max) is not None:
-            ws = sem_copias(base, ws, repeticoes_max)
-            if not ws:
+        novas = sem_trinca(base, ws)
+        if _corrida_longa(base + novas, len(base), repeticoes_max) is not None:
+            novas = sem_copias(base, novas, repeticoes_max)
+        if novas != ws:
+            if not novas:
                 continue
-            item = (*item[:-1], " ".join(ws))     # só o trecho mexido perde o espaçamento original
+            item = (*item[:-1], " ".join(novas))  # só o trecho mexido perde o espaçamento original
+            ws = novas
         ok.append(item)
         cauda, falante = (base + ws)[-CAUDA_PALAVRAS:], item[1]
     return ok

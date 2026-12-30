@@ -34,11 +34,13 @@ from i18n_prompts import PROMPT_RESUMO           # prompt do resumo IA por idiom
 from antiloop import sem_eco, texto_corrido      # tira o eco entre janelas, fala a fala (#31)
 from captura import CAP_BUFFER_S, TravaEscrita, ler_canal   # buffer de 1 s, dreno e trava do MP3 (#17)
 from aec_guarda import sem_piora                 # régua local da rede do cancel_echo (#21, E4b)
+import vad                                        # corte por volume e o que o Silero diz de cada janela
+from vad import agrupar_segmentos, segmentar_por_vad
 
 IS_FROZEN = getattr(sys, "frozen", False)   # running as a PyInstaller .exe?
 APP_NAME    = "Reco"
 APP_TITLE   = "Reco"
-APP_VERSION = "0.3.3"    # = tauri.conf.json: o motor compara o release Latest com este número
+APP_VERSION = "0.3.4"   # = tauri.conf.json: o motor compara o release Latest com este número
 GITHUB_REPO = "dosxnjos/reco"
 
 # ── Theme ─────────────────────────────────────────────────────────────────────
@@ -663,72 +665,6 @@ def decode_16k(path: Path, split: bool = False) -> list:
     if stereo and arr.shape[0] >= 2:
         return [np.ascontiguousarray(arr[0]), np.ascontiguousarray(arr[1])]
     return [np.ascontiguousarray(arr[0])]
-
-
-# ── VAD e agrupamento (transcrição por segmento de fala, não janela cega) ──────
-# Portado de tools/exp_contexto.py — validado em três arquivos (roadmap
-# 2026-07-29-melhoria-transcricao-ao-vivo-vad-diarizacao.md § E2/E3). Cortar às
-# cegas a 30 s parte frases no meio; o VAD corta no silêncio.
-_VAD_FRAME_S = 0.03
-
-
-def segmentar_por_vad(audio: "np.ndarray", sr: int = 16000, sil_s: float = 0.8,
-                       max_s: float = 28.0, min_s: float = 0.3) -> list:
-    """Detecta segmentos de fala por energia. Retorna [(ini, fim)] em amostras.
-
-    Limiar adaptativo (piso = percentil 20 da energia dos quadros de 30 ms; fala
-    = max(piso × 3, 0.0035)) — um limiar fixo não sobrevive a mudança de
-    ambiente/microfone. max_s força partição: acima de 30 s o Whisper trunca em
-    silêncio, sem erro nem aviso (D6)."""
-    frame = int(_VAD_FRAME_S * sr)
-    nf = len(audio) // frame
-    if nf == 0:
-        return []
-    e = np.array([np.sqrt(np.mean(audio[i*frame:(i+1)*frame] ** 2)) for i in range(nf)])
-    piso = max(float(np.percentile(e, 20)), 1e-5)
-    lim = max(piso * 3.0, 0.0035)
-    fala = e >= lim
-    min_sil = max(1, int(sil_s / _VAD_FRAME_S))
-    segs, ini, ult, sil = [], None, None, 0
-    for i, f in enumerate(fala):
-        if f:
-            if ini is None:
-                ini = i
-            ult, sil = i, 0
-        elif ini is not None:
-            sil += 1
-            if sil >= min_sil:
-                segs.append((ini*frame, (ult+1)*frame))
-                ini = None
-    if ini is not None:
-        segs.append((ini*frame, (ult+1)*frame))
-    out = []
-    for s, t in segs:
-        if t - s < int(min_s * sr):
-            continue
-        while t - s > int(max_s * sr):
-            out.append((s, s + int(max_s * sr)))
-            s += int(max_s * sr)
-        out.append((s, t))
-    return out
-
-
-def agrupar_segmentos(segs: list, sr: int, alvo_s: float) -> list:
-    """Junta segmentos consecutivos do VAD até somar `alvo_s` de fala.
-
-    alvo_s=0 devolve cada segmento sozinho (latência mínima, sem agrupar)."""
-    if alvo_s <= 0:
-        return [[s] for s in segs]
-    grupos, atual, acc = [], [], 0.0
-    for s, t in segs:
-        atual.append((s, t))
-        acc += (t - s) / sr
-        if acc >= alvo_s:
-            grupos.append(atual)
-            atual, acc = [], 0.0
-    if atual:
-        grupos.append(atual)
-    return grupos
 
 
 # ── MP3 encoding (PyAV / libmp3lame) ───────────────────────────────────────────
@@ -2124,8 +2060,8 @@ class OVTranscriber:
     def _generate_sem_loop(self, pipe, cfg, window):
         """Transcribe one window, redoing it with rising temperature while the
         result looks like a loop. Returns (res, texto) — texto empty if every
-        attempt degenerated, in which case dropping the window is the right
-        outcome: no text beats 147 repetitions."""
+        attempt degenerated: no text beats 147 repetitions. `vad.ouvir` tries
+        such a window once more without context."""
         res = pipe.generate(window, cfg)
         txt = self._texto_de(res)
         if not self._degenerado(txt):
@@ -2172,22 +2108,11 @@ class OVTranscriber:
             off = i / 16000.0
             rms = float(np.sqrt(np.mean(window ** 2))) if window.size else 0.0
             if rms >= self.SILENCE_RMS:        # skip near-silence (no hallucinations)
-                res, txt_ok = self._generate_sem_loop(pipe, cfg, window)
-                if res is None:                # degenerate in every attempt
-                    win_done += 1
-                    if progress_cb and win_total:
-                        progress_cb(tf("Transcrevendo… {p}%",
-                                       p=min(99, int(win_done / win_total * 100))))
-                    i += step
-                    continue
-                chunks = getattr(res, "chunks", None)
-                if chunks:
-                    for c in chunks:
-                        txt = (c.text or "").strip()
-                        if txt:
-                            segs.append((off + float(c.start_ts), txt))
-                elif txt_ok:
-                    segs.append((off, txt_ok))
+                falas, _ = vad.ouvir(self, pipe, cfg, window)
+                if falas is not None:          # None: degenerate in every attempt
+                    segs += [(off + i0, tx) for i0, tx in falas]
+                elif not self._cancel.is_set():
+                    segs.append((off, vad.marca(off, off + window.size / 16000.0, cfg)))
             win_done += 1
             if progress_cb and win_total:
                 progress_cb(tf("Transcrevendo… {p}%",
@@ -2216,7 +2141,10 @@ class OVTranscriber:
         `ref` também dispara a dominância de canal (Fase 2, D3): grupos onde o
         sistema domina em energia sobre o mic são descartados sem transcrever —
         é provável eco/interlocutor vazando, não fala do usuário. Só se aplica
-        ao canal do mic (quem chama passa `ref` só nesse caso)."""
+        ao canal do mic (quem chama passa `ref` só nesse caso).
+
+        O corte é por volume; o Silero só julga cada janela depois de pronta
+        (`vad.ouvir`), sem mudar janela nem contexto."""
         sr = 16000
         n = len(audio)
         if n == 0:
@@ -2273,24 +2201,16 @@ class OVTranscriber:
             rms = float(np.sqrt(np.mean(window ** 2))) if window.size else 0.0
             if rms >= self.SILENCE_RMS:        # skip near-silence (no hallucinations)
                 cfg.initial_prompt = (contexto or "") if usar_contexto else ""
-                res, txt_ok = self._generate_sem_loop(pipe, cfg, window)
-                if res is None:                # degenerate in every attempt
+                falas, novo = vad.ouvir(self, pipe, cfg, window)
+                if falas is not None:
+                    segs += [(off + i0, tx) for i0, tx in falas]
+                elif not self._cancel.is_set():  # degenerate in every attempt
+                    segs.append((off, vad.marca(off, g[-1][1] / sr, cfg)))
+                if novo is None:
                     contexto = None            # não propagar contexto envenenado
-                else:
-                    chunks = getattr(res, "chunks", None)
-                    novo = []
-                    if chunks:
-                        for c in chunks:
-                            txt = (c.text or "").strip()
-                            if txt:
-                                segs.append((off + float(c.start_ts), txt))
-                                novo.append(txt)
-                    elif txt_ok:
-                        segs.append((off, txt_ok))
-                        novo.append(txt_ok)
-                    if usar_contexto and novo:
-                        palavras = ((contexto or "") + " " + " ".join(novo)).split()
-                        contexto = " ".join(palavras[-30:])
+                elif usar_contexto and novo:
+                    palavras = ((contexto or "") + " " + " ".join(novo)).split()
+                    contexto = " ".join(palavras[-30:])
             win_done += dur / self.WIN
             if progress_cb and win_total:
                 progress_cb(tf("Transcrevendo… {p}%",
@@ -2407,14 +2327,14 @@ class LiveTranscriber:
         self._on_group = None
 
     def start(self, on_text=None, on_warn=None, on_group=None):
-        """on_text(canal, texto) por trecho transcrito; on_warn(msg) se descartar
-        fila; on_group(canal, fim_absoluto_amostras_16k) — opcional, só para
-        instrumentação/teste de latência real (ver tools/test_live.py)."""
+        """on_text(canal, texto) por trecho transcrito; on_warn(msg) se descartar fila; on_group(canal,
+        fim_absoluto_amostras_16k) é opcional, só para medir a latência real (ver tools/test_live.py)."""
         self._on_text = on_text
         self._on_warn = on_warn
         self._on_group = on_group
         self._stop_ev.clear()
         self._discard_ev.clear()
+        self._tr._cancel.clear()        # cancelar um arquivo antes não desliga as novas tentativas
         self._ultimo_envio = {"mic": time.monotonic(), "sys": time.monotonic()}
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
@@ -2560,20 +2480,22 @@ class LiveTranscriber:
             cfg = self._tr._gen_cfg(pipe, self._lang)
             usar_contexto = (device != "NPU")   # initial_prompt estoura o decoder da NPU
             cfg.initial_prompt = (self._contexto[canal] or "") if usar_contexto else ""
-            res, txt = self._tr._generate_sem_loop(pipe, cfg, window)
+            falas, novo = vad.ouvir(self._tr, pipe, cfg, window)
         except Exception as e:
             print(f"[live] transcrição falhou, rascunho segue sem esse trecho: {e}")
             return
-        if res is None:                 # degenerado em todas as tentativas
+        if novo is None:                # a janela caiu em laço: contexto envenenado não segue
             self._contexto[canal] = None
-            return
-        chunks = getattr(res, "chunks", None)
-        texto = " ".join((c.text or "").strip() for c in chunks).strip() if chunks else txt
+        elif usar_contexto and " ".join(novo).strip():
+            palavras = ((self._contexto[canal] or "") + " " + " ".join(novo)).split()
+            self._contexto[canal] = " ".join(palavras[-30:])
+        if falas is None:               # degenerado em todas as tentativas
+            base = self._total_amostras[canal] - len(audio)
+            texto = vad.marca((base + grupo[0][0]) / 16000.0, (base + grupo[-1][1]) / 16000.0, cfg)
+        else:
+            texto = " ".join(tx for _, tx in falas).strip()
         if not texto:
             return
-        if usar_contexto:
-            palavras = ((self._contexto[canal] or "") + " " + texto).split()
-            self._contexto[canal] = " ".join(palavras[-30:])
         if self._on_group:   # instrumentação/teste de latência — ver __init__
             fim_abs = self._total_amostras[canal] - len(audio) + grupo[-1][1]
             self._on_group(canal, fim_abs)

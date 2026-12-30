@@ -18,6 +18,7 @@ import io
 import json
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -114,6 +115,17 @@ def smoke(cmd: list, runs: int = 3) -> bool:
     return tudo_ok
 
 
+def silero_no_motor(exe: Path) -> bool:
+    """O detector de voz liga dentro do motor congelado? Sem ele o app transcreve sem filtro e sem erro na tela."""
+    saida = Path(tempfile.gettempdir()) / "reco_selftest.txt"
+    saida.unlink(missing_ok=True)                   # nunca julgar o resultado de um build antigo
+    subprocess.run([str(exe), "--selftest"], timeout=300, check=False, capture_output=True)
+    linhas = saida.read_text(encoding="utf-8").splitlines() if saida.exists() else []
+    linha = next((ln for ln in linhas if ln.startswith("silero=")), "silero=sem resposta")
+    print(linha.encode("ascii", "replace").decode())
+    return linha == "silero=ok"
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--smoke", action="store_true", help="só o smoke de um build existente")
@@ -122,6 +134,8 @@ if __name__ == "__main__":
     if not a.smoke and not a.motor:
         build()
     ok = smoke(a.motor or [str(EXE)])
+    if ok and not a.motor:                          # o motor falso não tem --selftest
+        ok = silero_no_motor(EXE)
     if not ok:
-        print("SMOKE REPROVADO: hello, ready sem erro, devices.list e shutdown precisam passar")
+        print("SMOKE REPROVADO: hello, ready sem erro, devices.list, shutdown e silero=ok precisam passar")
     sys.exit(0 if ok else 1)
