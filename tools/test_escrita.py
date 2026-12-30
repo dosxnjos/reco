@@ -108,8 +108,8 @@ def main() -> int:
           "texto corrido pt: sem outra escrita, latinas inteiras", texto.replace("\n", " | "))
 
     # 3. ordem: o filtro antes da conta deixa 3 cópias; depois dela ficariam 4
-    copia = "Valeu."
-    me = [(1.0, copia), (2.0, copia), (3.0, "嗯"), (4.0, copia), (5.0, copia), (6.0, "fim")]
+    copia = "Certo."          # palavra que não é enchimento: o teto de enchimento é menor (test_vad)
+    me =[(1.0, copia), (2.0, copia), (3.0, "嗯"), (4.0, copia), (5.0, copia), (6.0, "fim")]
     antes = merge(me, [], "pt").split(": ", 1)[1]
     checa(pior(antes)[0] == 3 and antes == " ".join([copia] * 3 + ["fim"]), "ordem: filtro antes da conta, 3 cópias",
           antes)

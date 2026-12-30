@@ -1,36 +1,34 @@
-"""Onde há voz: detector Silero (0.3.4) e a régua do que sobra.
+"""O corte por volume (quem decide as janelas) e o que o Silero diz sobre cada uma (0.3.4).
 
 Fora do `reco.py` porque ele não cresce (trava `tools/tamanho.json`); o `reco.py` importa daqui.
 
-Por quê: o corte por volume chama ruído de voz. O Whisper inventa frase em cima dele («E aí»,
-«Obrigado»), o contexto carrega a invenção para o trecho seguinte e a janela vira laço. O Silero
-(`assets/vad/`, MIT) separa voz de ruído e roda no OpenVINO, que já vai no app, na CPU.
+Por quê: o corte por volume chama ruído de voz, e o Whisper inventa frase em cima dele («E aí»,
+«Obrigado»). O Silero (`assets/vad/`, MIT, roda no OpenVINO, na CPU) separa voz de ruído.
 
-Sem o Silero (arquivo faltando, erro ao carregar ou ao rodar) tudo volta ao corte por volume:
-`detectar()` devolve None e quem chama segue pelo caminho antigo.
+**O Silero não corta o áudio.** As janelas, a ordem delas e o contexto são os da 0.3.3. Ele só julga a
+janela que o Whisper recebeu (no microfone, já sem o eco), e a partir disso `ouvir`:
+tira o enchimento sem voz, refaz sem contexto a janela com voz que só voltou enchimento e recupera a
+janela em laço. Na primeira 0.3.4 ele cortava o áudio: toda janela mudava e frases reais sumiam
+(30/12/2026).
+
+Sem o Silero (arquivo faltando, erro ao carregar ou ao rodar) nada é julgado: sai o que o Whisper disse.
 Prova sem hardware: `python tools/test_vad.py`.
 """
-import re
 import sys
 import threading
-import unicodedata
 from pathlib import Path
 
 import numpy as np
 
+from antiloop import na_escrita, so_enchimento
+
 SR = 16000
 QUADRO = 512                # amostras por probabilidade (32 ms)
 _ANTES = 64                 # amostras do quadro anterior que o modelo também lê
-LIMIAR = 0.35               # entra em voz; 0,5 perdia fala baixa (medido em 28/12/2026)
-LIMIAR_SAIDA = 0.20         # só sai da voz abaixo disto (histerese)
-SIL_S = 0.8                 # silêncio que fecha um trecho
-MIN_S = 0.25                # trecho de voz menor que isto é estalo
-FOLGA_S = 0.25              # sobra em cada borda (consoante fraca no começo e no fim)
-MAX_S = 28.0                # acima de 30 s o Whisper trunca sem aviso
-FIRME = 0.8                 # quadro em que o Silero tem certeza
-MIN_FIRMES = 10             # grupo com menos quadros firmes (0,3 s) é duvidoso: medido em 29/12, fala
-                            # real tem 29 ou mais e o «E aí» inventado em cima de estalo, quase sempre 0
-CORTE_S = 8.0               # trecho longo se corta no quadro mais quieto dos últimos N s
+FIRME = 0.8                 # quadro em que o Silero tem certeza de que é voz
+MIN_FIRMES = 10             # janela com menos quadros firmes (0,3 s) não se refaz: medido em 29/12,
+                            # fala real tem 29 ou mais e o «E aí» inventado em cima de estalo, quase sempre 0
+FOLGA_S = 0.5               # o horário que o Whisper dá ao trecho é aproximado: procura voz em volta
 
 MODELO = "assets/vad/silero_vad_16k_op15.onnx"
 
@@ -57,158 +55,111 @@ def _carregar():
                 print("[vad] Silero ativo")
             except Exception as e:
                 _modelo["erro"] = f"{type(e).__name__}: {e}"
-                print(f"[vad] Silero indisponível, corte por volume: {_modelo['erro']}")
+                print(f"[vad] Silero indisponível, sem filtro de voz: {_modelo['erro']}")
         return _modelo["pronto"]
-
-
-def disponivel() -> bool:
-    return _carregar() is not None
 
 
 def erro() -> str | None:
     return _modelo["erro"]
 
 
-class Fluxo:
-    """Probabilidade de voz, quadro a quadro, de um áudio que chega aos pedaços: guarda o estado
-    do modelo e o resto que não fechou um quadro. Uma instância por canal."""
-
-    def __init__(self):
-        pronto = _carregar()
-        if pronto is None:
-            raise RuntimeError(erro())
-        self._req = pronto.create_infer_request()
-        self._estado = np.zeros((2, 1, 128), np.float32)
-        self._antes = np.zeros(_ANTES, np.float32)
-        self._resto = np.zeros(0, np.float32)
-
-    def alimentar(self, audio: "np.ndarray") -> "np.ndarray":
-        """Probabilidades dos quadros que fecharam com este pedaço (pode ser vazio)."""
-        x = np.concatenate([self._resto, np.asarray(audio, np.float32)])
-        n = len(x) // QUADRO
-        p = np.zeros(n, np.float32)
-        sr = np.array(SR, np.int64)
-        for i in range(n):
-            quadro = x[i * QUADRO:(i + 1) * QUADRO]
-            entrada = np.concatenate([self._antes, quadro])[None, :]
-            saida = self._req.infer({"input": entrada, "state": self._estado, "sr": sr})
-            p[i] = saida[0][0, 0]
-            self._estado = np.array(saida[1], np.float32)
-            self._antes = quadro[-_ANTES:].copy()
-        self._resto = x[n * QUADRO:]
-        return p
-
-
-def probabilidades(audio: "np.ndarray") -> "np.ndarray":
-    """Áudio inteiro a 16 kHz → probabilidade de voz por quadro (o último completado com zeros)."""
-    falta = -len(audio) % QUADRO
-    return Fluxo().alimentar(np.concatenate([audio, np.zeros(falta, np.float32)]))
-
-
-class Trecho(tuple):
-    """(ini, fim) em amostras, mais quantos quadros de voz firme há dentro."""
-
-    def __new__(cls, ini: int, fim: int, fortes: int):
-        t = super().__new__(cls, (ini, fim))
-        t.fortes = fortes
-        return t
-
-
-def fraco(grupo: list) -> bool:
-    """True se o grupo quase não tem voz firme: estalos e ruído que passaram do limiar. Sem a conta
-    (corte por volume) não se julga."""
-    return sum(getattr(t, "fortes", MIN_FIRMES) for t in grupo) < MIN_FIRMES
-
-
-def trechos(p: "np.ndarray", n_amostras: int, max_s: float = MAX_S) -> list:
-    """Das probabilidades, os trechos de voz [(ini, fim)] em amostras, com histerese e folga."""
-    cruas, ini, ult = [], None, 0
-    for i, v in enumerate(p):
-        if ini is None:
-            if v >= LIMIAR:
-                ini, ult = i, i
-        elif v >= LIMIAR_SAIDA:
-            ult = i
-        elif (i - ult) * QUADRO / SR >= SIL_S:
-            cruas.append((ini, ult))
-            ini = None
-    if ini is not None:
-        cruas.append((ini, ult))
-
-    folga, juntos = int(FOLGA_S * SR), []
-    for a, b in cruas:
-        if (b + 1 - a) * QUADRO < MIN_S * SR:
-            continue
-        s, t = max(0, a * QUADRO - folga), min(n_amostras, (b + 1) * QUADRO + folga)
-        if juntos and s <= juntos[-1][1]:
-            juntos[-1] = (juntos[-1][0], t)
-        elif t > s:
-            juntos.append((s, t))
-
-    saida, teto, janela = [], int(max_s * SR), int(CORTE_S * SR)
-    for s, t in juntos:
-        while t - s > teto:
-            de, ate = (s + teto - janela) // QUADRO, min((s + teto) // QUADRO, len(p))
-            corte = (de + int(np.argmin(p[de:ate]))) * QUADRO if ate > de else s + teto
-            saida.append((s, corte))
-            s = corte
-        saida.append((s, t))
-    return [Trecho(s, t, int((p[s // QUADRO:-(-t // QUADRO)] >= FIRME).sum())) for s, t in saida]
-
-
-def detectar(audio: "np.ndarray") -> list | None:
-    """Os trechos de voz pelo Silero; None se ele não está disponível ou falhou."""
-    if not disponivel():
+def probabilidades(audio: "np.ndarray") -> "np.ndarray | None":
+    """Probabilidade de voz por quadro de um áudio a 16 kHz (o último quadro completado com zeros);
+    None se o Silero não está disponível ou falhou."""
+    pronto = _carregar()
+    if pronto is None:
         return None
     try:
-        return trechos(probabilidades(audio), len(audio))
+        falta = -len(audio) % QUADRO
+        x = np.concatenate([np.asarray(audio, np.float32), np.zeros(falta, np.float32)])
+        req = pronto.create_infer_request()
+        estado, antes = np.zeros((2, 1, 128), np.float32), np.zeros(_ANTES, np.float32)
+        sr = np.array(SR, np.int64)
+        p = np.zeros(len(x) // QUADRO, np.float32)
+        for i in range(len(p)):
+            quadro = x[i * QUADRO:(i + 1) * QUADRO]
+            saida = req.infer({"input": np.concatenate([antes, quadro])[None, :], "state": estado, "sr": sr})
+            p[i] = saida[0][0, 0]
+            estado = np.array(saida[1], np.float32)
+            antes = quadro[-_ANTES:].copy()
+        return p
     except Exception as e:
-        print(f"[vad] Silero falhou, corte por volume: {type(e).__name__}: {e}")
+        print(f"[vad] Silero falhou, sem filtro de voz: {type(e).__name__}: {e}")
         return None
 
 
-# ── Ao vivo ───────────────────────────────────────────────────────────────────
-class Canal:
-    """Voz de um canal ao vivo: o áudio entra uma vez só e a cauda do `LiveTranscriber` é aparada por fora;
-    as posições são contadas desde o começo da gravação para as duas não se desencontrarem."""
-
-    def __init__(self):
-        self._fluxo = Fluxo() if disponivel() else None
-        self._p = np.zeros(0, np.float32)
-        self._q0 = 0                        # quadro absoluto de `_p[0]`
-
-    def alimentar(self, audio: "np.ndarray") -> None:
-        if self._fluxo is None:
-            return
-        try:
-            self._p = np.concatenate([self._p, self._fluxo.alimentar(audio)])
-        except Exception as e:
-            print(f"[vad] Silero falhou ao vivo, corte por volume: {type(e).__name__}: {e}")
-            self._fluxo = None
-
-    def detectar(self, base: int, n: int) -> list | None:
-        """Trechos de voz da cauda que começa na amostra absoluta `base` e tem `n` amostras; None sem Silero."""
-        if self._fluxo is None:
-            return None
-        q = -(-base // QUADRO)              # primeiro quadro inteiro dentro da cauda
-        if q > self._q0:
-            self._p, self._q0 = self._p[q - self._q0:], q
-        desvio = self._q0 * QUADRO - base
-        return [Trecho(x[0] + desvio, x[1] + desvio, x.fortes) for x in trechos(self._p, n - desvio)]
+def firmes(p: "np.ndarray", ini_s: float = 0.0, fim_s: float = 1e9) -> int:
+    """Quantos quadros firmes há entre os dois instantes."""
+    a, b = max(0, int(ini_s * SR) // QUADRO), -(-int(fim_s * SR) // QUADRO)
+    return int((p[a:b] >= FIRME).sum())
 
 
-# ── Corte por volume (o caminho sem Silero) e a sobra dele ────────────────────
+# ── Uma janela no Whisper ─────────────────────────────────────────────────────
+def _trechos(res, txt: str, dur: float) -> list:
+    """[(início, fim, texto)] de uma janela: pelos chunks do Whisper ou, sem eles, o texto inteiro."""
+    chunks = getattr(res, "chunks", None)
+    if not chunks:
+        return [(0.0, dur, txt)] if txt else []
+    saida = []
+    for c in chunks:
+        if not (c.text or "").strip():
+            continue
+        ini, fim = float(c.start_ts), float(getattr(c, "end_ts", -1.0))
+        saida.append((ini, fim if fim > ini else dur, c.text.strip()))   # o Whisper às vezes não fecha o trecho
+    return saida
+
+
+def ouvir(tr, pipe, cfg, window: "np.ndarray") -> tuple:
+    """Uma janela no Whisper → (falas, contexto).
+
+    `falas`: [(início na janela, texto)], ou None se a janela caiu em laço de todo jeito.
+    `contexto`: os textos que a 0.3.3 levaria para a janela seguinte, ou None se ela descartaria a
+    janela e zeraria o contexto. O que se tira ou se refaz aqui **não** muda o contexto: uma janela
+    mexida não muda o texto das outras."""
+    prompt = cfg.initial_prompt
+    try:
+        res, txt = tr._generate_sem_loop(pipe, cfg, window)
+        descartaria = res is None
+        if descartaria:
+            if not prompt or tr._cancel.is_set():
+                return None, None
+            cfg.initial_prompt = ""
+            res, txt = tr._generate_sem_loop(pipe, cfg, window)
+            if res is None:
+                return None, None
+        dur = len(window) / SR
+        trechos = _trechos(res, txt, dur)
+        contexto = None if descartaria else [t for _, _, t in trechos]
+        lingua = str(getattr(cfg, "language", "") or "").strip("<|>")
+
+        def vazio(texto: str) -> bool:          # nada, outra escrita ou só enchimento
+            return so_enchimento(na_escrita(texto, lingua))
+
+        if not (vazio(txt) or any(vazio(t) for _, _, t in trechos)):
+            return [(i, t) for i, _, t in trechos], contexto        # nada a julgar: não gasta o Silero
+        p = probabilidades(window)
+        if p is None:
+            return [(i, t) for i, _, t in trechos], contexto
+        if (prompt and not descartaria and vazio(txt) and firmes(p) >= MIN_FIRMES
+                and not tr._cancel.is_set()):
+            cfg.initial_prompt = ""              # há voz e só veio enchimento: o contexto pode ser o culpado
+            outro, outro_txt = tr._generate_sem_loop(pipe, cfg, window)
+            if outro is not None and not vazio(outro_txt):
+                trechos = _trechos(outro, outro_txt, dur)
+        falas = [(i, t) for i, f, t in trechos
+                 if not (vazio(t) and not firmes(p, i - FOLGA_S, f + FOLGA_S))]
+        return falas, contexto
+    finally:
+        cfg.initial_prompt = prompt
+
+
+# ── Corte por volume ──────────────────────────────────────────────────────────
 _QUADRO_VOLUME_S = 0.03
-MIN_DUVIDOSO_S = 1.0        # sobra menor que isto, que o volume aceita e o Silero não, não se tenta
-_ENCHIMENTO = re.compile(
-    r"\b(?:e ai|muito obrigad[oa]|obrigad[oa]|tchau|valeu|ate a proxima|um abraco|um beijo|beijos?|"
-    r"legendas? (?:pela|por) [\w ]*amara org|legendas?|inscreva se no canal|thank you(?: for watching)?|"
-    r"thanks(?: for watching)?|you|bye)\b")
 
 
-def segmentar_por_vad(audio: "np.ndarray", sr: int = SR, sil_s: float = SIL_S,
-                      max_s: float = MAX_S, min_s: float = 0.3) -> list:
-    """Segmentos por energia [(ini, fim)] em amostras: o caminho quando não há Silero.
+def segmentar_por_vad(audio: "np.ndarray", sr: int = SR, sil_s: float = 0.8,
+                      max_s: float = 28.0, min_s: float = 0.3) -> list:
+    """Segmentos por energia [(ini, fim)] em amostras: quem decide as janelas do Whisper.
 
     Limiar adaptativo (piso = percentil 20 da energia dos quadros de 30 ms; voz = max(piso × 3, 0.0035)):
     um limiar fixo não sobrevive a mudança de ambiente/microfone. `max_s` força a partição: acima de 30 s
@@ -250,9 +201,8 @@ def agrupar_segmentos(segs: list, sr: int, alvo_s: float) -> list:
     if alvo_s <= 0:
         return [[s] for s in segs]
     grupos, atual, acc = [], [], 0.0
-    for seg in segs:
-        s, t = seg
-        atual.append(seg)           # o próprio objeto: o Trecho leva os quadros firmes (`fraco`)
+    for s, t in segs:
+        atual.append((s, t))
         acc += (t - s) / sr
         if acc >= alvo_s:
             grupos.append(atual)
@@ -260,49 +210,6 @@ def agrupar_segmentos(segs: list, sr: int, alvo_s: float) -> list:
     if atual:
         grupos.append(atual)
     return grupos
-
-
-def duvidosos(volume: list, voz: list, sr: int = SR, min_s: float = MIN_DUVIDOSO_S) -> list:
-    """Os pedaços que o corte por volume aceita e o Silero recusa (de `min_s` para cima). Não somem
-    calados: quem chama tenta cada um sem contexto e só guarda o que não for enchimento."""
-    sobra, minimo = [], int(min_s * sr)
-    for s, t in volume:
-        for a, b in voz:
-            if b <= s or a >= t:
-                continue
-            if a - s >= minimo:
-                sobra.append((s, a))
-            s = b
-        if t - s >= minimo:
-            sobra.append((s, t))
-    return sobra
-
-
-def planejar(volume: list, voz: list | None, alvo_s: float, sr: int = SR) -> list:
-    """[(grupo, duvidoso)] na ordem do áudio. Sem Silero (`voz` None): os grupos do corte por volume,
-    como sempre. Com ele: os grupos de voz (duvidoso o que quase não tem voz firme) e, um a um, os
-    pedaços que ele recusou."""
-    if voz is None:
-        return [(g, False) for g in agrupar_segmentos(volume, sr, alvo_s)]
-    plano = [(g, fraco(g)) for g in agrupar_segmentos(voz, sr, alvo_s)]
-    plano += [([p], True) for p in duvidosos(volume, voz, sr)]
-    return sorted(plano, key=lambda item: item[0][0][0])
-
-
-def plano_espera(volume: list, voz: list | None, n: int) -> list:
-    """O corte por tempo de espera do ao vivo: a cauda de `n` amostras sai inteira, num grupo só."""
-    if voz is None:
-        return [(volume or [(0, n)], False)]
-    plano = [(voz, fraco(voz))] if voz else []
-    plano += [([p], True) for p in duvidosos(volume, voz)]
-    return sorted(plano, key=lambda item: item[0][0][0])
-
-
-def so_enchimento(texto: str) -> bool:
-    """True se o texto é só frase que o Whisper inventa em cima de ruído (ou vazio)."""
-    limpo = "".join(c for c in unicodedata.normalize("NFKD", texto.lower()) if not unicodedata.combining(c))
-    limpo = " ".join(re.sub(r"[\W_]+", " ", limpo).split())    # outro alfabeto é fala, não vazio
-    return not _ENCHIMENTO.sub("", limpo).strip()
 
 
 def marca(ini_s: float, fim_s: float) -> str:

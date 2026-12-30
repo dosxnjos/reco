@@ -2057,17 +2057,15 @@ class OVTranscriber:
     # GenAI pipeline doesn't provide it.
     TEMPERATURAS = (0.2, 0.4, 0.6)
 
-    def _generate_sem_loop(self, pipe, cfg, window, uma_vez=False):
+    def _generate_sem_loop(self, pipe, cfg, window):
         """Transcribe one window, redoing it with rising temperature while the
-        result looks like a loop. Returns (res, texto), empty if every attempt
-        degenerated: no text beats 147 repetitions. Before dropping, all is tried
-        once more without context, which usually keeps a window stuck."""
+        result looks like a loop. Returns (res, texto) — texto empty if every
+        attempt degenerated: no text beats 147 repetitions. `vad.ouvir` tries
+        such a window once more without context."""
         res = pipe.generate(window, cfg)
         txt = self._texto_de(res)
         if not self._degenerado(txt):
             return res, txt
-        if uma_vez:                     # pedaço duvidoso: laço em ruído não vale refazer (lento)
-            return None, ""
         for temp in self.TEMPERATURAS:
             if self._cancel.is_set():
                 break
@@ -2084,19 +2082,8 @@ class OVTranscriber:
                 cfg.temperature = 1.0
             if not self._degenerado(alt_txt):
                 return alt, alt_txt
-        if getattr(cfg, "initial_prompt", "") and not self._cancel.is_set():
-            cfg.initial_prompt = ""
-            return self._generate_sem_loop(pipe, cfg, window)
         print("[transcribe] janela descartada: degenerada em todas as tentativas")
         return None, ""
-
-    @staticmethod
-    def _falas_de(res, txt, off) -> list:
-        """[(início, texto)] de uma janela: pelos chunks do Whisper ou, sem eles, o texto inteiro."""
-        chunks = getattr(res, "chunks", None)
-        if not chunks:
-            return [(off, txt)] if txt else []
-        return [(off + float(c.start_ts), c.text.strip()) for c in chunks if (c.text or "").strip()]
 
     def _transcribe_channel_legacy(self, pipe, cfg, audio, win_done, win_total,
                                    progress_cb, ref=None):
@@ -2121,9 +2108,9 @@ class OVTranscriber:
             off = i / 16000.0
             rms = float(np.sqrt(np.mean(window ** 2))) if window.size else 0.0
             if rms >= self.SILENCE_RMS:        # skip near-silence (no hallucinations)
-                res, txt_ok = self._generate_sem_loop(pipe, cfg, window)
-                if res is not None:            # None: degenerate in every attempt
-                    segs += self._falas_de(res, txt_ok, off)
+                falas, _ = vad.ouvir(self, pipe, cfg, window)
+                if falas is not None:          # None: degenerate in every attempt
+                    segs += [(off + i0, tx) for i0, tx in falas]
                 elif not self._cancel.is_set():
                     segs.append((off, vad.marca(off, off + window.size / 16000.0)))
             win_done += 1
@@ -2156,16 +2143,14 @@ class OVTranscriber:
         é provável eco/interlocutor vazando, não fala do usuário. Só se aplica
         ao canal do mic (quem chama passa `ref` só nesse caso).
 
-        Quem diz onde há voz é o Silero (`vad.py`). O que só o volume aceita
-        vai sozinho e sem contexto, e só fica se não for enchimento; sem o
-        Silero, vale o corte por volume."""
+        O corte é por volume; o Silero só julga cada janela depois de pronta
+        (`vad.ouvir`), sem mudar janela nem contexto."""
         sr = 16000
         n = len(audio)
         if n == 0:
             return [], win_done
-        volume = segmentar_por_vad(audio, sr)
-        voz = vad.detectar(audio)
-        if voz is None and not volume:       # "o Silero não achou voz" não cai na janela cega
+        vad_segs = segmentar_por_vad(audio, sr)
+        if not vad_segs:
             return self._transcribe_channel_legacy(
                 pipe, cfg, audio, win_done, win_total, progress_cb, ref=ref)
 
@@ -2193,7 +2178,8 @@ class OVTranscriber:
 
         segs = []
         contexto = None
-        for g, duvidoso in vad.planejar(volume, voz, ALVO_ACUMULO_S):
+        grupos = agrupar_segmentos(vad_segs, sr, ALVO_ACUMULO_S)
+        for g in grupos:
             if self._cancel.is_set():
                 return segs, win_done
             ini = g[0][0]
@@ -2214,21 +2200,17 @@ class OVTranscriber:
                 window = cancel_echo(window, np.concatenate([ref[s:t] for s, t in partes]))
             rms = float(np.sqrt(np.mean(window ** 2))) if window.size else 0.0
             if rms >= self.SILENCE_RMS:        # skip near-silence (no hallucinations)
-                cfg.initial_prompt = (contexto or "") if usar_contexto and not duvidoso else ""
-                res, txt_ok = self._generate_sem_loop(pipe, cfg, window, uma_vez=duvidoso)
-                if duvidoso:                  # nunca alimenta o contexto; enchimento e laço saem calados
-                    if res is not None and not vad.so_enchimento(txt_ok):
-                        segs += self._falas_de(res, txt_ok, off)
-                elif res is None:              # degenerate in every attempt
+                cfg.initial_prompt = (contexto or "") if usar_contexto else ""
+                falas, novo = vad.ouvir(self, pipe, cfg, window)
+                if falas is not None:
+                    segs += [(off + i0, tx) for i0, tx in falas]
+                elif not self._cancel.is_set():  # degenerate in every attempt
+                    segs.append((off, vad.marca(off, g[-1][1] / sr)))
+                if novo is None:
                     contexto = None            # não propagar contexto envenenado
-                    if not self._cancel.is_set():
-                        segs.append((off, vad.marca(off, g[-1][1] / sr)))
-                else:
-                    novo = [tx for _, tx in self._falas_de(res, txt_ok, off)]
-                    segs += self._falas_de(res, txt_ok, off)
-                    if usar_contexto and novo:
-                        palavras = ((contexto or "") + " " + " ".join(novo)).split()
-                        contexto = " ".join(palavras[-30:])
+                elif usar_contexto and novo:
+                    palavras = ((contexto or "") + " " + " ".join(novo)).split()
+                    contexto = " ".join(palavras[-30:])
             win_done += dur / self.WIN
             if progress_cb and win_total:
                 progress_cb(tf("Transcrevendo… {p}%",
@@ -2342,7 +2324,6 @@ class LiveTranscriber:
         # alimentação (tools/test_live.py media a coisa errada até 29/07 — ver
         # roadmap/2026-07-29-melhoria-transcricao-ao-vivo-vad-diarizacao.md § 3.2).
         self._total_amostras = {"mic": 0, "sys": 0}
-        self._voz = {"mic": vad.Canal(), "sys": vad.Canal()}   # Silero: um estado por canal
         self._on_group = None
 
     def start(self, on_text=None, on_warn=None, on_group=None):
@@ -2439,8 +2420,6 @@ class LiveTranscriber:
         self._cauda["sys"] = np.concatenate([self._cauda["sys"], sys_16k])
         self._total_amostras["mic"] += len(mic_16k)
         self._total_amostras["sys"] += len(sys_16k)
-        self._voz["mic"].alimentar(mic_16k)
-        self._voz["sys"].alimentar(sys_16k)
         self._enviar_grupos_fechados("mic")
         self._enviar_grupos_fechados("sys")
 
@@ -2451,19 +2430,17 @@ class LiveTranscriber:
         audio = self._cauda[canal]
         if audio.size == 0:
             return
-        volume = segmentar_por_vad(audio, 16000)
-        voz = self._voz[canal].detectar(self._total_amostras[canal] - len(audio), len(audio))
-        grupos = agrupar_segmentos(volume if voz is None else voz, 16000, ALVO_ACUMULO_S)
+        segs = segmentar_por_vad(audio, 16000)
+        if not segs:
+            return
+        grupos = agrupar_segmentos(segs, 16000, ALVO_ACUMULO_S)
         if len(grupos) < 2:
             return                      # só o último grupo existe — ainda em andamento
-        corte = grupos[-2][-1][1]       # fim do penúltimo grupo == início do que sobra
-        fechado = [(s, min(t, corte)) for s, t in volume if s < corte]
-        if voz is not None:
-            voz = [p for g in grupos[:-1] for p in g]
-        for g, duvidoso in vad.planejar(fechado, voz, ALVO_ACUMULO_S):
-            self._transcrever_grupo(canal, audio, g, duvidoso)
+        for g in grupos[:-1]:
+            self._transcrever_grupo(canal, audio, g)
             self._ultimo_envio[canal] = time.monotonic()
         # mantém só o que ainda não foi enviado (o último grupo + o que veio depois)
+        corte = grupos[-2][-1][1]       # fim do penúltimo grupo == início do que sobra
         self._cauda[canal] = audio[corte:]
 
     def _checar_corte_por_espera(self):
@@ -2484,16 +2461,15 @@ class LiveTranscriber:
                 continue
             # Grupo = a lista de segmentos do VAD, não o span inteiro (0, fim) —
             # incluir o silêncio entre segmentos é o mesmo bug medido e corrigido
-            # na Fase 1 (_transcribe_channel). Sem Silero e sem nada pelo volume,
-            # manda o áudio inteiro mesmo (mesma regra de fallback do modo lote).
-            voz = self._voz[canal].detectar(self._total_amostras[canal] - len(audio), len(audio))
-            for g, duvidoso in vad.plano_espera(segmentar_por_vad(audio, 16000), voz, audio.size):
-                self._transcrever_grupo(canal, audio, g, duvidoso)
+            # na Fase 1 (_transcribe_channel). Se o VAD não achar nada, manda o
+            # áudio inteiro mesmo (mesma regra de fallback do modo lote).
+            segs = segmentar_por_vad(audio, 16000)
+            grupo = segs if segs else [(0, audio.size)]
+            self._transcrever_grupo(canal, audio, grupo)
             self._cauda[canal] = np.zeros(0, np.float32)
             self._ultimo_envio[canal] = agora
 
-    def _transcrever_grupo(self, canal: str, audio: "np.ndarray", grupo: list,
-                           duvidoso: bool = False):
+    def _transcrever_grupo(self, canal: str, audio: "np.ndarray", grupo: list):
         window = np.concatenate([audio[s:t] for s, t in grupo])
         rms = float(np.sqrt(np.mean(window ** 2))) if window.size else 0.0
         if rms < OVTranscriber.SILENCE_RMS:
@@ -2503,24 +2479,21 @@ class LiveTranscriber:
             device = self._tr._key[1] if self._tr._key else resolve_device(self._tr._devpref)
             cfg = self._tr._gen_cfg(pipe, self._lang)
             usar_contexto = (device != "NPU")   # initial_prompt estoura o decoder da NPU
-            cfg.initial_prompt = (self._contexto[canal] or "") if usar_contexto and not duvidoso else ""
-            res, txt = self._tr._generate_sem_loop(pipe, cfg, window, uma_vez=duvidoso)
+            cfg.initial_prompt = (self._contexto[canal] or "") if usar_contexto else ""
+            falas, novo = vad.ouvir(self._tr, pipe, cfg, window)
         except Exception as e:
             print(f"[live] transcrição falhou, rascunho segue sem esse trecho: {e}")
             return
-        if res is None:                 # degenerado em todas as tentativas
-            if duvidoso:
-                return
+        if novo is None:                # a janela caiu em laço: contexto envenenado não segue
             self._contexto[canal] = None
+        elif usar_contexto and " ".join(novo).strip():
+            palavras = ((self._contexto[canal] or "") + " " + " ".join(novo)).split()
+            self._contexto[canal] = " ".join(palavras[-30:])
+        if falas is None:               # degenerado em todas as tentativas
             base = self._total_amostras[canal] - len(audio)
             texto = vad.marca((base + grupo[0][0]) / 16000.0, (base + grupo[-1][1]) / 16000.0)
         else:
-            texto = " ".join(tx for _, tx in self._tr._falas_de(res, txt, 0.0))
-            if duvidoso and vad.so_enchimento(texto):
-                return
-            if usar_contexto and texto and not duvidoso:
-                palavras = ((self._contexto[canal] or "") + " " + texto).split()
-                self._contexto[canal] = " ".join(palavras[-30:])
+            texto = " ".join(tx for _, tx in falas).strip()
         if not texto:
             return
         if self._on_group:   # instrumentação/teste de latência — ver __init__

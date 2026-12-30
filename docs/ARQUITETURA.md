@@ -185,13 +185,15 @@ Medições e alternativas descartadas:
 - **Transcrição:** `OVTranscriber`, in-process. Modelo padrão **`large-v3-turbo`**
   e device `AUTO` → **iGPU** (`resolve_device`, ordem `GPU → NPU → CPU`). As duas
   coisas foram **medidas em 29/07/2026**, não escolhidas por intuição — antes eram
-  `small` e NPU-first. Segmenta por voz (`vad.py`, desde a 0.3.4: Silero em ONNX pelo
-  OpenVINO; não janela cega de 30 s), agrupa até
-  `ALVO_ACUMULO_S=3.0` de fala. O corte por volume (`segmentar_por_vad`) continua como
-  segunda opinião: o que só ele aceita, e o grupo de voz fraca, vai **sem contexto** e o
-  enchimento conhecido é descartado. Sem o modelo (`assets/vad`), vale só o volume, sem
-  aviso na tela. Janela em laço é refeita sem contexto e, se insistir, o texto ganha
-  `[trecho não transcrito, mm:ss a mm:ss]`. Teste: `python tools/test_vad.py`. Passa contexto via `initial_prompt` (últimas
+  `small` e NPU-first. Segmenta por volume (`vad.segmentar_por_vad`, não janela cega de
+  30 s) e agrupa até `ALVO_ACUMULO_S=3.0` de fala. Desde a 0.3.4 o Silero (ONNX pelo
+  OpenVINO) **não corta nada**: `vad.ouvir` julga a janela que o Whisper recebeu (no
+  microfone, já sem o eco) e (a) tira o trecho que é só enchimento e não tem voz, (b)
+  refaz sem contexto a janela com voz que só voltou enchimento, (c) refaz sem contexto a
+  janela em laço e, se insistir, o texto ganha `[trecho não transcrito, mm:ss a mm:ss]`.
+  Nada disso muda o contexto da janela seguinte. No texto pronto, `antiloop.sem_eco`
+  deixa no máximo 2 cópias seguidas de enchimento. Sem o modelo (`assets/vad`), nada é
+  julgado, sem aviso na tela. Teste: `python tools/test_vad.py`. Passa contexto via `initial_prompt` (últimas
   ~30 palavras por canal, desligado na NPU). Diarização usa `dominancia_sistema`
   para descartar trechos do mic dominados pelo sistema (eco/interlocutor), com
   `k_db=15` calibrado em `tools/calibrar_dominancia.py` — **⚠️ calibrar só contra

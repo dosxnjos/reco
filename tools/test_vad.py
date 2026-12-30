@@ -1,9 +1,11 @@
-"""Teste sem hardware do detector de voz (`vad.py`) e do que o `reco.py` faz com ele, com Whisper falso.
+"""Teste sem hardware e sem Whisper do corte por volume e do julgamento do Silero (`vad.py`).
 
-Áudio sintético e texto inventado (nenhuma gravação de ninguém). Casos: histerese e folga; o que só o volume
-aceita vira pedaço duvidoso; enchimento conhecido sai e fala fica; laço refaz sem contexto antes de descartar e,
-se ainda cair, o texto avisa o trecho; ao vivo o corte acompanha a cauda aparada; sem o modelo, volta o corte por
-volume.
+Áudio sintético e texto inventado (nenhuma gravação de ninguém). A regra que o teste guarda: o Silero **não**
+corta o áudio nem muda o contexto. Sobre a janela pronta ele só (a) tira enchimento sem voz, (b) refaz sem
+contexto a janela com voz que só voltou enchimento e (c) recupera a janela em laço. Cada um saiu de uma causa
+medida em 30/12/2026: a primeira 0.3.4 cortava pelo Silero e, por isso, partia frase (a ponta ia sozinha, sem
+contexto, e sumia calada), mudava o texto das janelas vizinhas (inventava) e julgava o microfone antes do
+antieco.
 
     python tools/test_vad.py   →  última linha "detector de voz: falhas 0" (saída 0)
 """
@@ -17,11 +19,13 @@ import numpy as np
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # console cp1252 (ARMADILHAS 19/08)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import antiloop                                   # noqa: E402
 import reco                                       # noqa: E402
 import vad                                        # noqa: E402
 
 SR, Q = 16000, vad.QUADRO
 FALHAS: list[str] = []
+LACO = "sim não sim não sim não sim não sim não sim não sim não sim não sim não sim não"
 
 
 def checa(ok: bool, nome: str, detalhe: str = "") -> None:
@@ -30,150 +34,197 @@ def checa(ok: bool, nome: str, detalhe: str = "") -> None:
         FALHAS.append(nome)
 
 
-def probs(*partes: tuple[float, float]) -> np.ndarray:
-    """(segundos, probabilidade) → um vetor por quadro."""
-    return np.concatenate([np.full(int(s * SR / Q), p, np.float32) for s, p in partes])
-
-
 def seno(segundos: float, amp: float = 0.1) -> np.ndarray:
     t = np.arange(int(segundos * SR)) / SR
     return (amp * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
 
 
+def silencio(segundos: float) -> np.ndarray:
+    return np.zeros(int(segundos * SR), np.float32)
+
+
 class Pipe:
-    """Devolve `respostas(prompt, temperatura)` e registra as chamadas."""
+    """`respostas(prompt, n)` devolve o texto ou a lista [(ini, fim, texto)] da n-ésima janela distinta."""
 
     def __init__(self, respostas):
-        self.respostas, self.chamadas = respostas, []
+        self.respostas, self.chamadas, self.janelas = respostas, [], []
 
     def generate(self, window, cfg):
-        self.chamadas.append((cfg.initial_prompt, cfg.temperature))
-        txt = self.respostas(cfg.initial_prompt, cfg.temperature)
-        return SimpleNamespace(texts=[txt], chunks=None)
+        chave = (len(window), float(np.abs(window).sum()))
+        if chave not in self.janelas:
+            self.janelas.append(chave)
+        self.chamadas.append((self.janelas.index(chave), cfg.initial_prompt, len(window)))
+        r = self.respostas(cfg.initial_prompt, self.janelas.index(chave))
+        if isinstance(r, str):
+            return SimpleNamespace(texts=[r], chunks=None)
+        return SimpleNamespace(texts=[], chunks=[SimpleNamespace(start_ts=a, end_ts=b, text=" " + t) for a, b, t in r])
 
 
 def cfg_falso(prompt: str = ""):
-    return SimpleNamespace(initial_prompt=prompt, do_sample=False, temperature=1.0)
+    return SimpleNamespace(initial_prompt=prompt, do_sample=False, temperature=1.0, language="<|pt|>")
 
 
-def canal_lote(pipe, audio, voz):
-    """`_transcribe_channel` real com o detector fingido: `voz` é o que o Silero «ouviu»."""
+class Silero:
+    """Finge o Silero: `voz` é a lista de (ini_s, fim_s) com voz firme dentro da janela."""
+
+    def __init__(self, voz):
+        self.voz, self.chamadas = voz, 0
+
+    def __enter__(self):
+        self.original = vad.probabilidades
+
+        def falso(audio):
+            self.chamadas += 1
+            if self.voz is None:
+                return None
+            p = np.zeros(-(-len(audio) // Q), np.float32)
+            for a, b in self.voz:
+                p[int(a * SR) // Q:int(b * SR) // Q] = 0.95
+            return p
+
+        vad.probabilidades = falso
+        return self
+
+    def __exit__(self, *_):
+        vad.probabilidades = self.original
+
+
+def ouvir(pipe, voz, prompt: str = "", segundos: float = 6.0):
+    tr = reco.OVTranscriber()
+    cfg = cfg_falso(prompt)
+    with Silero(voz) as s:
+        falas, contexto = vad.ouvir(tr, pipe, cfg, seno(segundos))
+    checa(cfg.initial_prompt == prompt, "o prompt do chamador volta como estava", repr(cfg.initial_prompt))
+    return falas, contexto, s.chamadas
+
+
+def canal(pipe, audio, voz=()):
     tr = reco.OVTranscriber()
     tr._key = ("falso", "GPU")
-    original = vad.detectar
-    vad.detectar = lambda a: voz
-    try:
+    with Silero(list(voz)):
         return tr._transcribe_channel(pipe, cfg_falso(), audio, 0, 1, None)[0]
-    finally:
-        vad.detectar = original
 
 
-LACO = "sim não sim não sim não sim não sim não sim não sim não sim não sim não sim não"
+def janela_a_janela() -> None:
+    pipe = Pipe(lambda p, n: "o pedido foi confirmado")
+    falas, ctx, silero = ouvir(pipe, [], "antes")
+    checa(falas == [(0.0, "o pedido foi confirmado")] and ctx == ["o pedido foi confirmado"] and silero == 0
+          and len(pipe.chamadas) == 1, "fala comum: uma chamada e o Silero nem roda")
 
+    falas, ctx, _ = ouvir(Pipe(lambda p, n: "E aí."), [])
+    checa(falas == [] and ctx == ["E aí."], "enchimento sem voz sai do texto, o contexto fica como na 0.3.3", str(ctx))
+    falas, _, _ = ouvir(Pipe(lambda p, n: "Obrigado."), [(1, 2)])
+    checa(falas == [(0.0, "Obrigado.")], "enchimento com voz fica")
+    falas, _, _ = ouvir(Pipe(lambda p, n: "E aí."), None)
+    checa(falas == [(0.0, "E aí.")], "sem Silero nada é julgado")
 
-def pecas() -> None:
-    seg = vad.trechos(probs((1, 0), (1, 0.9), (0.4, 0.25), (1, 0.9), (2, 0), (1, 0.3), (1, 0)), 10 * SR)
-    checa(len(seg) == 1, "histerese: queda curta não parte a fala e 0,30 sozinho não abre trecho", str(seg))
-    checa(abs(seg[0][0] / SR - 0.75) < 0.05 and abs(seg[0][1] / SR - 3.65) < 0.07, "folga de 0,25 s nas bordas")
-    longo = vad.trechos(probs((70, 0.9)), 70 * SR)
-    checa(all(t - s <= 28 * SR for s, t in longo) and sum(t - s for s, t in longo) >= 69.9 * SR,
-          "trecho longo se parte em até 28 s sem perder amostra")
+    pipe = Pipe(lambda p, n: "Obrigado." if p else "segue o número quarenta e dois")
+    falas, ctx, _ = ouvir(pipe, [(1, 4)], "Obrigado. Obrigado.")
+    checa(falas == [(0.0, "segue o número quarenta e dois")] and ctx == ["Obrigado."] and len(pipe.chamadas) == 2,
+          "voz e só enchimento: refaz sem contexto; o contexto segue o da 0.3.3", f"{falas} {ctx}")
+    pipe = Pipe(lambda p, n: "Obrigado." if p else "Tchau.")
+    falas, _, _ = ouvir(pipe, [(1, 4)], "antes")
+    checa(falas == [(0.0, "Obrigado.")], "se refeito também é enchimento, fica o primeiro")
 
-    firme, frouxo = vad.trechos(probs((1, 0.9)), SR), vad.trechos(probs((1, 0.5)), SR)
-    checa(not vad.fraco(firme) and vad.fraco(frouxo), "grupo sem voz firme é duvidoso")
-    checa([d for _, d in vad.planejar([], frouxo, 3.0)] == [True] and [d for _, d in vad.planejar([], frouxo, 0)] == [True]
-          and [d for _, d in vad.planejar([], firme, 3.0)] == [False], "a marca de voz fraca passa pelo agrupamento")
-    antes = vad.plano_espera([(0, 2 * SR), (5 * SR, 15 * SR)], [(5 * SR, 15 * SR)], 15 * SR)
-    checa([d for _, d in antes] == [True, False], "espera ao vivo sai na ordem do áudio", str(antes))
-
-    vol = [(0, 10 * SR), (12 * SR, 13 * SR)]
-    voz = [(3 * SR, 5 * SR), (int(5.5 * SR), 9 * SR)]
-    checa(vad.duvidosos(vol, voz) == [(0, 3 * SR), (9 * SR, 10 * SR), (12 * SR, 13 * SR)],
-          "o que só o volume aceita vira pedaço duvidoso (de 1 s para cima)")
-    plano = vad.planejar(vol, voz, 3.0)
-    checa([d for _, d in plano] == [True, False, True, True], "plano em ordem do áudio", str(plano))
-    checa(vad.planejar(vol, None, 3.0) == [(g, False) for g in vad.agrupar_segmentos(vol, SR, 3.0)],
-          "sem Silero o plano é o corte por volume de sempre")
-    checa(vad.plano_espera([], None, 100) == [([(0, 100)], False)] and vad.plano_espera([], [], 100) == [],
-          "espera ao vivo: sem Silero vai a cauda; com ele e sem voz nem volume, nada")
-
-    for txt in ("E aí", "Obrigado. Obrigado.", " Thank you. ", "Tchau, tchau!",
-                "Legendas pela comunidade Amara.org"):
-        checa(vad.so_enchimento(txt), f"enchimento sai: {txt!r}")
-    for txt in ("E aí ele confirmou o pedido", "Obrigado, segue o número 42", "Sim.", "Não.", "Да, конечно"):
-        checa(not vad.so_enchimento(txt), f"fala fica: {txt!r}")
+    mistura = [(0.0, 2.0, "E aí"), (4.0, 6.0, "vamos fechar o pedido")]
+    falas, ctx, _ = ouvir(Pipe(lambda p, n: mistura), [(4, 6)])
+    checa([t for _, t in falas] == ["vamos fechar o pedido"] and ctx == ["E aí", "vamos fechar o pedido"],
+          "janela mista: só o trecho de enchimento sem voz sai", str(falas))
+    falas, _, _ = ouvir(Pipe(lambda p, n: mistura), [(2.2, 2.4), (4, 6)])
+    checa(len(falas) == 2, "voz a menos de 0,5 s do horário do trecho conta como dele")
+    falas, _, _ = ouvir(Pipe(lambda p, n: [(3.0, -1.0, "Tchau")]), [(5, 6)])
+    checa(len(falas) == 1, "trecho sem fim vai até o fim da janela")
 
 
 def laco() -> None:
-    tr = reco.OVTranscriber()
-    pipe = Pipe(lambda prompt, temp: LACO if prompt else "frase boa sem contexto")
-    res, txt = tr._generate_sem_loop(pipe, cfg_falso("contexto preso"), seno(1))
-    checa(txt == "frase boa sem contexto" and len(pipe.chamadas) == 5,
-          "laço com contexto: refaz sem ele antes de descartar", f"{len(pipe.chamadas)} chamadas")
+    pipe = Pipe(lambda p, n: LACO if p else "frase boa sem contexto")
+    falas, ctx, _ = ouvir(pipe, [(0, 6)], "contexto preso")
+    checa(falas == [(0.0, "frase boa sem contexto")] and ctx is None and len(pipe.chamadas) == 5,
+          "laço com contexto: recupera sem ele e zera o contexto, como a 0.3.3", f"{len(pipe.chamadas)} chamadas")
+    pipe = Pipe(lambda p, n: LACO)
+    falas, ctx, _ = ouvir(pipe, [(0, 6)], "contexto")
+    checa(falas is None and ctx is None and len(pipe.chamadas) == 8, "laço sempre: desiste depois das duas rodadas")
+    pipe = Pipe(lambda p, n: LACO)
+    falas, _, _ = ouvir(pipe, [(0, 6)])
+    checa(falas is None and len(pipe.chamadas) == 4, "sem contexto não há segunda rodada")
 
-    pipe = Pipe(lambda prompt, temp: LACO)
-    res, txt = tr._generate_sem_loop(pipe, cfg_falso("contexto"), seno(1))
-    checa(res is None and len(pipe.chamadas) == 8, "laço sempre: desiste depois das duas rodadas",
-          f"{len(pipe.chamadas)} chamadas")
-
-    audio = np.concatenate([np.zeros(SR, np.float32), seno(5), np.zeros(SR, np.float32)])
-    segs = canal_lote(Pipe(lambda prompt, temp: LACO), audio, [(SR, 6 * SR)])
-    checa([t for _, t in segs] == ["[trecho não transcrito, 00:01 a 00:06]"], "laço sem saída avisa no texto",
+    audio = np.concatenate([silencio(1), seno(5), silencio(1)])
+    segs = canal(Pipe(lambda p, n: LACO), audio)
+    checa([t for _, t in segs] == ["[trecho não transcrito, 00:00 a 00:06]"], "laço sem saída avisa no texto",
           str(segs))
 
 
-def sem_voz() -> None:
-    audio = np.concatenate([np.zeros(SR, np.float32), seno(4), np.zeros(2 * SR, np.float32)])
-    pipe = Pipe(lambda prompt, temp: "E aí")
-    checa(canal_lote(pipe, audio, []) == [] and len(pipe.chamadas) == 1,
-          "recusado pelo Silero e enchimento: tenta uma vez, sem contexto, e não entra", str(pipe.chamadas))
-    pipe = Pipe(lambda prompt, temp: LACO)
-    checa(canal_lote(pipe, audio, []) == [] and len(pipe.chamadas) == 1,
-          "pedaço duvidoso em laço: uma tentativa só, sem aviso", f"{len(pipe.chamadas)} chamadas")
-    pipe = Pipe(lambda prompt, temp: "número quarenta e dois")
-    checa([t for _, t in canal_lote(pipe, audio, [])] == ["número quarenta e dois"],
-          "recusado pelo Silero com fala: não some calado")
-    pipe = Pipe(lambda prompt, temp: "não deveria rodar")
-    checa(canal_lote(pipe, np.zeros(60 * SR, np.float32), []) == [] and not pipe.chamadas,
-          "silêncio com Silero não cai na janela cega")
+def mesmas_janelas() -> None:
+    """O que provoca a perda: cortar em outro lugar. As janelas são as do corte por volume, com voz ou sem."""
+    audio = np.concatenate([silencio(1), seno(4), silencio(2), seno(4, 0.2), silencio(2), seno(5, 0.3), silencio(2)])
+    esperado = [sum(t - s for s, t in g) for g in
+                vad.agrupar_segmentos(vad.segmentar_por_vad(audio, SR), SR, reco.ALVO_ACUMULO_S)]
+    for nome, voz in (("sem voz", []), ("com voz", [(0, 1)])):
+        pipe = Pipe(lambda p, n: f"fala de teste número {n}")
+        canal(pipe, audio, voz)
+        checa([c[2] for c in pipe.chamadas] == esperado and len(esperado) == 3,
+              f"{nome}: uma chamada por grupo do volume, do mesmo tamanho", str([c[2] for c in pipe.chamadas]))
+        checa([c[1] for c in pipe.chamadas] == ["", "fala de teste número 0",
+                                                "fala de teste número 0 fala de teste número 1"],
+              f"{nome}: o contexto encadeia como sempre")
+    pipe = Pipe(lambda p, n: "E aí")
+    segs = canal(pipe, audio, [])
+    checa(segs == [] and [c[1] for c in pipe.chamadas] == ["", "E aí", "E aí E aí"],
+          "enchimento tirado do texto continua no contexto: nenhuma janela seguinte muda", str(pipe.chamadas))
 
 
 def ao_vivo() -> None:
-    if not vad.disponivel():
-        checa(False, "modelo do Silero carrega", str(vad.erro()))
-        return
-    rng = np.random.default_rng(1)
-    audio = (rng.standard_normal(12 * SR) * 0.05).astype(np.float32)
-    inteiro = vad.probabilidades(audio)
-    fluxo = vad.Fluxo()
-    pedacos = np.concatenate([fluxo.alimentar(audio[i:i + 3200]) for i in range(0, len(audio), 3200)])
-    checa(len(pedacos) == len(audio) // Q and np.allclose(pedacos, inteiro[:len(pedacos)], atol=1e-5),
-          "aos pedaços dá a mesma probabilidade do áudio inteiro")
+    tr = reco.OVTranscriber()
+    tr._key = ("falso", "GPU")
+    tr._pipeline = lambda progresso: pipe
+    tr._gen_cfg = lambda p, lang: cfg_falso()
+    saiu: list = []
+    vivo = reco.LiveTranscriber(tr)
+    vivo._on_text = lambda quem, texto: saiu.append(texto)
+    audio = seno(5)
+    vivo._total_amostras["mic"] = len(audio)
+    pipe = Pipe(lambda p, n: "E aí")
+    with Silero([]):
+        vivo._transcrever_grupo("mic", audio, [(0, len(audio))])
+    checa(saiu == [] and vivo._contexto["mic"] == "E aí", "ao vivo: enchimento sem voz não aparece",
+          str(vivo._contexto["mic"]))
+    pipe = Pipe(lambda p, n: LACO if p else "frase boa")
+    with Silero([(0, 5)]):
+        vivo._transcrever_grupo("mic", audio, [(0, len(audio))])
+    checa(saiu == ["frase boa"] and vivo._contexto["mic"] is None, "ao vivo: laço recuperado sem contexto", str(saiu))
 
-    canal = vad.Canal()
-    canal._fluxo = SimpleNamespace(alimentar=lambda x: probs((2, 0), (2, 0.9), (2, 0), (2, 0.9), (2, 0)))
-    canal.alimentar(audio)
-    antes = canal.detectar(0, 10 * SR)
-    base = antes[0][1] + 100                        # cauda aparada fora da borda de um quadro
-    depois = canal.detectar(base, 10 * SR - base)
-    checa(len(antes) == 2 and len(depois) == 1 and abs((depois[0][0] + base) - antes[1][0]) <= Q,
-          "cauda aparada: o trecho fica no mesmo lugar da gravação", f"{antes} {depois}")
+
+def texto() -> None:
+    for txt in ("E aí", "Obrigado. Obrigado.", " Thank you. ", "Tchau, tchau!",
+                "Legendas pela comunidade Amara.org"):
+        checa(antiloop.so_enchimento(txt), f"é enchimento: {txt!r}")
+    for txt in ("E aí ele confirmou o pedido", "Obrigado, segue o número 42", "Sim.", "Não.", "Да, конечно"):
+        checa(not antiloop.so_enchimento(txt), f"é fala: {txt!r}")
+
+    saida = antiloop.sem_eco([(0, "a", "E aí."), (1, "a", "E aí,"), (2, "a", "e aí"), (3, "a", "E aí entendi")])
+    checa([t for _, _, t in saida] == ["E aí.", "E aí,", "entendi"], "enchimento em trinca: ficam duas", str(saida))
+    saida = antiloop.sem_eco([(0, "a", "E aí E aí E aí Entendi Entendi Entendi")])
+    checa(saida[0][2] == "E aí E aí Entendi Entendi Entendi", "trinca de fala de verdade fica", saida[0][2])
+    saida = antiloop.sem_eco([(0, "a", "Tchau."), (1, "b", "Tchau."), (2, "a", "Tchau.")])
+    checa(len(saida) == 3, "fala de um e de outro não somam")
 
 
-def sem_modelo() -> None:
+def silero_de_verdade() -> None:
+    p = vad.probabilidades(seno(1.01))
+    checa(p is not None and len(p) == -(-int(1.01 * SR) // Q) and float(p.max()) < vad.FIRME,
+          "o modelo carrega e não chama um apito de voz firme", str(vad.erro()))
     antes, caminho = dict(vad._modelo), vad.MODELO
     vad._modelo.update(pronto=None, erro=None)
     vad.MODELO = "assets/vad/nao_existe.onnx"
     try:
-        checa(vad.detectar(seno(1)) is None and vad.erro(), "sem o arquivo do modelo: None, com o motivo")
-        checa(vad.Canal().detectar(0, SR) is None, "ao vivo sem modelo: corte por volume")
+        checa(vad.probabilidades(seno(1)) is None and vad.erro(), "sem o arquivo do modelo: None, com o motivo")
     finally:
         vad.MODELO = caminho
         vad._modelo.update(antes)
 
 
 def main() -> int:
-    for caso in (pecas, laco, sem_voz, ao_vivo, sem_modelo):
+    for caso in (janela_a_janela, laco, mesmas_janelas, ao_vivo, texto, silero_de_verdade):
         caso()
     print(f"detector de voz: falhas {len(FALHAS)}")
     return 1 if FALHAS else 0
