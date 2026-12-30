@@ -34,7 +34,7 @@ from i18n_prompts import PROMPT_RESUMO           # prompt do resumo IA por idiom
 from antiloop import sem_eco, texto_corrido      # tira o eco entre janelas, fala a fala (#31)
 from captura import CAP_BUFFER_S, TravaEscrita, ler_canal   # buffer de 1 s, dreno e trava do MP3 (#17)
 from aec_guarda import sem_piora                 # régua local da rede do cancel_echo (#21, E4b)
-import vad                                        # onde há voz: Silero e, de reserva, o corte por volume
+import vad                                        # corte por volume e o que o Silero diz de cada janela
 from vad import agrupar_segmentos, segmentar_por_vad
 
 IS_FROZEN = getattr(sys, "frozen", False)   # running as a PyInstaller .exe?
@@ -2112,7 +2112,7 @@ class OVTranscriber:
                 if falas is not None:          # None: degenerate in every attempt
                     segs += [(off + i0, tx) for i0, tx in falas]
                 elif not self._cancel.is_set():
-                    segs.append((off, vad.marca(off, off + window.size / 16000.0)))
+                    segs.append((off, vad.marca(off, off + window.size / 16000.0, cfg)))
             win_done += 1
             if progress_cb and win_total:
                 progress_cb(tf("Transcrevendo… {p}%",
@@ -2205,7 +2205,7 @@ class OVTranscriber:
                 if falas is not None:
                     segs += [(off + i0, tx) for i0, tx in falas]
                 elif not self._cancel.is_set():  # degenerate in every attempt
-                    segs.append((off, vad.marca(off, g[-1][1] / sr)))
+                    segs.append((off, vad.marca(off, g[-1][1] / sr, cfg)))
                 if novo is None:
                     contexto = None            # não propagar contexto envenenado
                 elif usar_contexto and novo:
@@ -2327,14 +2327,14 @@ class LiveTranscriber:
         self._on_group = None
 
     def start(self, on_text=None, on_warn=None, on_group=None):
-        """on_text(canal, texto) por trecho transcrito; on_warn(msg) se descartar
-        fila; on_group(canal, fim_absoluto_amostras_16k) — opcional, só para
-        instrumentação/teste de latência real (ver tools/test_live.py)."""
+        """on_text(canal, texto) por trecho transcrito; on_warn(msg) se descartar fila; on_group(canal,
+        fim_absoluto_amostras_16k) é opcional, só para medir a latência real (ver tools/test_live.py)."""
         self._on_text = on_text
         self._on_warn = on_warn
         self._on_group = on_group
         self._stop_ev.clear()
         self._discard_ev.clear()
+        self._tr._cancel.clear()        # cancelar um arquivo antes não desliga as novas tentativas
         self._ultimo_envio = {"mic": time.monotonic(), "sys": time.monotonic()}
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
@@ -2491,7 +2491,7 @@ class LiveTranscriber:
             self._contexto[canal] = " ".join(palavras[-30:])
         if falas is None:               # degenerado em todas as tentativas
             base = self._total_amostras[canal] - len(audio)
-            texto = vad.marca((base + grupo[0][0]) / 16000.0, (base + grupo[-1][1]) / 16000.0)
+            texto = vad.marca((base + grupo[0][0]) / 16000.0, (base + grupo[-1][1]) / 16000.0, cfg)
         else:
             texto = " ".join(tx for _, tx in falas).strip()
         if not texto:

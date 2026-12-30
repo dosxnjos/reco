@@ -6,7 +6,7 @@
 # - Mesmo collect_all e hiddenimports do reco.spec: o motor importa o reco.py inteiro (tkinter e
 #   PIL.ImageTk sem guarda, F2-D9), então NÃO se copiam os EXCLUDES do Lacre (tkinter, av, PIL).
 # - Fora: pyarrow e duckdb (~116 MB que o app velho leva sem usar) e os excludes do reco.spec.
-# - Sem o modelo `small` bundlado (F2-D8) e sem ícones/assets: o motor não tem janela.
+# - Sem o modelo `small` bundlado (F2-D8) e sem ícones: o motor não tem janela (de assets só vai o Silero).
 # - console=True (F2-D10): quem sobe (casco, teste) usa CREATE_NO_WINDOW, e nenhuma janela aparece.
 
 import os
@@ -24,7 +24,8 @@ for pkg in ("soundcard", "openvino", "openvino_genai", "openvino_tokenizers",
 # O OpenVINO acha os plugins de device pelo libs/cache.json.
 datas += collect_data_files("openvino", includes=["libs/cache.json"])
 
-# Silero VAD (vad.py): modelo de 1,2 MB que diz onde há voz; sem ele o motor volta ao corte por volume.
+# Silero VAD (vad.py): modelo de 1,2 MB que julga a voz de cada janela; sem ele o texto sai sem filtro.
+# O `engine/build.py` confere pelo --selftest que ele carrega no motor congelado.
 datas += [(os.path.join(RAIZ, "assets", "vad"), "assets/vad")]
 
 hiddenimports += [

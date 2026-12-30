@@ -22,6 +22,8 @@ o prompt ou o refazer de uma janela, e isso muda o texto de TODAS as janelas seg
   de uma gravação de 106 min, com frases reais trocadas e perdidas;
 - refazer sem prompt a janela barrada: nos dois casos conferidos, o texto que voltava no canal do
   mic era a fala do interlocutor vazando no mic, atribuída a "Eu".
+  Desde a 0.3.4 o `vad.ouvir` refaz sem prompt só a janela que já seria descartada (laço) ou que tem
+  voz firme e só voltou enchimento: o risco do vazamento no mic continua e se confere lendo o canal.
 Teste sem hardware: `python tools/test_eco_janelas.py`.
 
 Filtro de escrita (issue dosxnjos/reco#34): numa língua de escrita latina (pt, en, pl, as do app),
@@ -41,7 +43,7 @@ import unicodedata
 REPETICOES_MAX = 3      # o mesmo n-grama seguido mais vezes que isso = loop (régua da issue)
 ENCHIMENTO_MAX = 2      # cópias seguidas que ficam de uma frase de enchimento
 _ENCHIMENTO = re.compile(
-    r"\b(?:e ai|muito obrigad[oa]|obrigad[oa]|tchau|valeu|ate a proxima|um abraco|um beijo|beijos?|"
+    r"\b(?:e ai|muito obrigad[oa]|obrigad[oa] por assistir(?: ao video)?|obrigad[oa]|tchau|valeu|ate a proxima|um abraco|um beijo|beijos?|"
     r"legendas? (?:pela|por) [\w ]*amara org|legendas?|inscreva se no canal|thank you(?: for watching)?|"
     r"thanks(?: for watching)?|you|bye)\b")
 CAUDA_PALAVRAS = 40     # quanto da fala a guarda lembra (8 palavras x 4 repetições = 32)
@@ -83,8 +85,10 @@ def na_escrita(texto: str, lingua: str | None) -> str:
 
 
 def _normal(texto: str) -> str:
-    """Minúsculas, sem acento nem pontuação: «E aí,» e «e ai» são a mesma coisa."""
-    limpo = "".join(c for c in unicodedata.normalize("NFKD", texto.lower()) if not unicodedata.combining(c))
+    """Minúsculas, sem acento nem pontuação: «E aí,» e «e ai» são a mesma coisa. O verbo «é» sozinho
+    não perde o acento para «é aí» (fala) não virar «e aí» (enchimento)."""
+    texto = re.sub(r"\bé\b", "eh", unicodedata.normalize("NFC", texto.lower()))
+    limpo = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
     return " ".join(re.sub(r"[\W_]+", " ", limpo).split())     # outro alfabeto é letra, não some
 
 

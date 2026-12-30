@@ -63,7 +63,7 @@ Valor fora de `pt`/`en`/`pl` segue o de antes: inglês no Tk e no motor, portugu
   (`tools/transcrever.py`, `tools/pretriar_transcricoes.py`) aceita os três.
 - **Transcrição vazia** grava `(no content recognized)` em todo idioma, de propósito: o motor e o
   `tools/paridade.py` a reconhecem por esse texto (D8 do plano).
-- **Módulos irmãos do `reco.py`** (`i18n_pl.py`, `i18n_prompts.py`, `antiloop.py`, `captura.py`): o `reco.py` está acima do teto da trava de
+- **Módulos irmãos do `reco.py`** (`i18n_pl.py`, `i18n_prompts.py`, `antiloop.py`, `captura.py`, `vad.py`): o `reco.py` está acima do teto da trava de
   tamanho e não cresce; o que entra de texto vai para módulo novo. Ele põe a própria pasta no `sys.path` antes de
   importá-los, porque `tools/` carregam o reco por caminho (`spec_from_file_location`); os dois specs do
   PyInstaller os listam em `hiddenimports`.

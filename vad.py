@@ -25,6 +25,7 @@ from antiloop import na_escrita, so_enchimento
 SR = 16000
 QUADRO = 512                # amostras por probabilidade (32 ms)
 _ANTES = 64                 # amostras do quadro anterior que o modelo também lê
+VOZ = 0.5                   # para tirar texto basta não haver quadro acima disto (na dúvida, fica)
 FIRME = 0.8                 # quadro em que o Silero tem certeza de que é voz
 MIN_FIRMES = 10             # janela com menos quadros firmes (0,3 s) não se refaz: medido em 29/12,
                             # fala real tem 29 ou mais e o «E aí» inventado em cima de estalo, quase sempre 0
@@ -109,48 +110,79 @@ def _trechos(res, txt: str, dur: float) -> list:
     return saida
 
 
+def ha_voz(p: "np.ndarray", ini_s: float = 0.0, fim_s: float = 1e9) -> bool:
+    """True se há algum quadro de voz (mesmo sem certeza) entre os dois instantes."""
+    a, b = max(0, int(ini_s * SR) // QUADRO), -(-int(fim_s * SR) // QUADRO)
+    return bool((p[a:b] >= VOZ).any())
+
+
+def _sem_contexto(tr, pipe, cfg, window: "np.ndarray") -> tuple:
+    """A tentativa a mais, sem contexto. Se ela falhar, vale o que já havia: não derruba a transcrição."""
+    cfg.initial_prompt = ""
+    try:
+        return tr._generate_sem_loop(pipe, cfg, window)
+    except Exception as e:
+        print(f"[vad] tentativa sem contexto falhou: {type(e).__name__}: {e}")
+        return None, ""
+
+
 def ouvir(tr, pipe, cfg, window: "np.ndarray") -> tuple:
     """Uma janela no Whisper → (falas, contexto).
 
-    `falas`: [(início na janela, texto)], ou None se a janela caiu em laço de todo jeito.
+    `falas`: [(início na janela, texto)], ou None se a janela com voz caiu em laço de todo jeito.
     `contexto`: os textos que a 0.3.3 levaria para a janela seguinte, ou None se ela descartaria a
     janela e zeraria o contexto. O que se tira ou se refaz aqui **não** muda o contexto: uma janela
     mexida não muda o texto das outras."""
     prompt = cfg.initial_prompt
     try:
         res, txt = tr._generate_sem_loop(pipe, cfg, window)
-        descartaria = res is None
-        if descartaria:
-            if not prompt or tr._cancel.is_set():
-                return None, None
-            cfg.initial_prompt = ""
-            res, txt = tr._generate_sem_loop(pipe, cfg, window)
-            if res is None:
-                return None, None
-        dur = len(window) / SR
-        trechos = _trechos(res, txt, dur)
-        contexto = None if descartaria else [t for _, _, t in trechos]
-        lingua = str(getattr(cfg, "language", "") or "").strip("<|>")
-
-        def vazio(texto: str) -> bool:          # nada, outra escrita ou só enchimento
-            return so_enchimento(na_escrita(texto, lingua))
-
-        if not (vazio(txt) or any(vazio(t) for _, _, t in trechos)):
-            return [(i, t) for i, _, t in trechos], contexto        # nada a julgar: não gasta o Silero
-        p = probabilidades(window)
-        if p is None:
-            return [(i, t) for i, _, t in trechos], contexto
-        if (prompt and not descartaria and vazio(txt) and firmes(p) >= MIN_FIRMES
-                and not tr._cancel.is_set()):
-            cfg.initial_prompt = ""              # há voz e só veio enchimento: o contexto pode ser o culpado
-            outro, outro_txt = tr._generate_sem_loop(pipe, cfg, window)
-            if outro is not None and not vazio(outro_txt):
-                trechos = _trechos(outro, outro_txt, dur)
-        falas = [(i, t) for i, f, t in trechos
-                 if not (vazio(t) and not firmes(p, i - FOLGA_S, f + FOLGA_S))]
-        return falas, contexto
+        if res is None:                                     # a 0.3.3 descartaria a janela
+            return _sair_do_laco(tr, pipe, cfg, window, prompt), None
+        trechos = _trechos(res, txt, len(window) / SR)
+        contexto = [t for _, _, t in trechos]
+        return _julgar(tr, pipe, cfg, window, trechos, txt, bool(prompt)), contexto
     finally:
         cfg.initial_prompt = prompt
+
+
+def _vazio(texto: str, cfg) -> bool:
+    """Nada, outra escrita ou só enchimento, na língua da transcrição."""
+    return so_enchimento(na_escrita(texto, str(getattr(cfg, "language", "") or "").strip("<|>")))
+
+
+def _sair_do_laco(tr, pipe, cfg, window: "np.ndarray", prompt: str) -> "list | None":
+    """As falas de uma janela em laço: tenta sem contexto; None pede o aviso, [] é laço em ruído."""
+    if tr._cancel.is_set():
+        return None
+    p = probabilidades(window)
+    if p is not None and not ha_voz(p):
+        return []
+    res, txt = _sem_contexto(tr, pipe, cfg, window) if prompt else (None, "")
+    if res is None:
+        return None
+    return _julgar(tr, pipe, cfg, window, _trechos(res, txt, len(window) / SR), txt, False)
+
+
+def _julgar(tr, pipe, cfg, window: "np.ndarray", trechos: list, txt: str, pode_refazer: bool) -> list:
+    """[(início, texto)] do que fica: o Silero só é consultado quando há algo vazio para julgar."""
+    tudo = [(i, t) for i, _, t in trechos]
+    if not (_vazio(txt, cfg) or any(_vazio(t, cfg) for _, t in tudo)):
+        return tudo
+    p = probabilidades(window)
+    if p is None:
+        return tudo
+    dur = len(window) / SR
+    if pode_refazer and _vazio(txt, cfg) and firmes(p) >= MIN_FIRMES and not tr._cancel.is_set():
+        outro, outro_txt = _sem_contexto(tr, pipe, cfg, window)   # há voz: o contexto pode ser o culpado
+        if outro is not None and not _vazio(outro_txt, cfg):
+            trechos = _trechos(outro, outro_txt, dur)
+    falas = []
+    for ini, fim, texto in trechos:
+        # horário além do fim da janela: procura voz na janela inteira
+        de, ate = (ini - FOLGA_S, fim + FOLGA_S) if ini < dur else (0.0, dur)
+        if not _vazio(texto, cfg) or ha_voz(p, de, ate):
+            falas.append((ini, texto))
+    return falas
 
 
 # ── Corte por volume ──────────────────────────────────────────────────────────
@@ -212,7 +244,12 @@ def agrupar_segmentos(segs: list, sr: int, alvo_s: float) -> list:
     return grupos
 
 
-def marca(ini_s: float, fim_s: float) -> str:
-    """O aviso no lugar da janela que caiu em laço em todas as tentativas."""
+_MARCA = {"en": ("part not transcribed", "to"), "pl": ("fragment bez transkrypcji", "do")}
+
+
+def marca(ini_s: float, fim_s: float, cfg=None) -> str:
+    """O aviso no lugar da janela que caiu em laço em todas as tentativas, na língua da transcrição."""
     a, b = int(ini_s), int(fim_s + 0.999)
-    return f"[trecho não transcrito, {a // 60:02d}:{a % 60:02d} a {b // 60:02d}:{b % 60:02d}]"
+    lingua = str(getattr(cfg, "language", "") or "").strip("<|>")
+    rotulo, ate = _MARCA.get(lingua, ("trecho não transcrito", "a"))
+    return f"[{rotulo}, {a // 60:02d}:{a % 60:02d} {ate} {b // 60:02d}:{b % 60:02d}]"

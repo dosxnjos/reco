@@ -25,6 +25,12 @@ def _quiet_stdout() -> None:
     sys.stdout = sys.stderr
 
 
+def _silero(reco) -> str:
+    """"ok" se o modelo carrega e roda de verdade (meio segundo de silêncio), senão o motivo."""
+    p = reco.vad.probabilidades(reco.np.zeros(8000, reco.np.float32))
+    return "ok" if p is not None and len(p) else f"falhou: {reco.vad.erro() or 'sem resultado'}"
+
+
 def selftest(reco) -> int:
     has_ov, has_mlx = reco.HAS_OV, reco.HAS_MLX
     devs = reco.ov_available_devices() if has_ov else []
@@ -36,6 +42,7 @@ def selftest(reco) -> int:
         f"ov_devices={devs}",
         f"resolved(AUTO)={reco.resolve_device('AUTO') if has_ov else 'n/a'}",
         f"transcription_available={(has_ov or has_mlx) and reco.HAS_AV}",
+        f"silero={_silero(reco) if has_ov else 'n/a'}",     # `engine/build.py` reprova o motor sem ele
     ]
     Path(tempfile.gettempdir(), "reco_selftest.txt").write_text(
         "\n".join(lines) + "\n", encoding="utf-8")

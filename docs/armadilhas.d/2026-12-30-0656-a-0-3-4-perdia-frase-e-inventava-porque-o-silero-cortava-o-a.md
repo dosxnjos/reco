@@ -19,5 +19,8 @@ escrevia e inventava texto novo (até em outra língua).
 - Silero não corta, não junta e não reordena janela. `tools/test_vad.py` guarda (`mesmas_janelas`).
 - O que se tira ou se refaz numa janela **não entra no contexto** da seguinte: o contexto é o que a 0.3.3
   levaria. Limpar o contexto parece melhor e muda o texto de tudo o que vem depois (ver `antiloop.py`).
-- Só sai o que é enchimento **e** não tem quadro firme. Fala que o Silero não reconhece continua no texto.
+- Pela voz, só sai o que é enchimento **e** não tem nenhum quadro de voz (p ≥ 0,5). Um «obrigado» ou «tchau»
+  dito muito baixo ainda pode sair; e da 3ª cópia seguida de enchimento em diante sai mesmo com voz. São as
+  duas perdas aceitas para não haver enchimento inventado nem em trinca.
+- Laço em janela sem voz nenhuma não ganha aviso: não há fala para avisar.
 - Julgar voz sempre no áudio que foi ao Whisper, nunca no canal cru.
