@@ -1,6 +1,6 @@
 """CLIs herdadas do `reco.py`, iguais a `reco.py:5132-5179` (F2-D17): nada de servidor nem mutex.
 
-- `--selftest`: grava `%TEMP%\\reco_selftest.txt` com as 5 linhas de diagnóstico e sai com 0;
+- `--selftest`: grava `%TEMP%\\reco_selftest.txt` com as 6 linhas de diagnóstico e sai com 0;
 - `--transcribe <áudio> [--diarize]`: grava `with_suffix(".txt")`, log em `%TEMP%\\reco_transcribe_log.txt`
   (termina em `OK -> <caminho>`), exit 2 em erro; AEC só com `--diarize`.
 O stdout fica vazio: o fd 1 vai para o stderr antes do `import reco`.

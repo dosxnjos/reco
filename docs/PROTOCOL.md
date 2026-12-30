@@ -164,8 +164,8 @@ Sem servidor, sem mutex, saída por código (iguais às do `reco.py`, F2-D17):
 - `reco-engine.exe --transcribe <áudio> [--diarize]` — grava `with_suffix(".txt")` com o texto (ou
   vazio); log em `%TEMP%\reco_transcribe_log.txt`, que termina em `OK -> <caminho>`; exit 0, ou 2 em
   erro; AEC só com `--diarize`. O stdout fica vazio.
-- `reco-engine.exe --selftest` — grava em `%TEMP%\reco_selftest.txt` as 5 linhas (`frozen= lang=
-  HAS_*`, `backend=`, `ov_devices=`, `resolved(AUTO)=`, `transcription_available=`) e sai com 0. Não
-  carrega o pipeline.
+- `reco-engine.exe --selftest` — grava em `%TEMP%\reco_selftest.txt` as 6 linhas (`frozen= lang=
+  HAS_*`, `backend=`, `ov_devices=`, `resolved(AUTO)=`, `transcription_available=`, `silero=`) e sai com 0.
+  Não carrega o Whisper; o `silero=` carrega o detector de voz (`ok` ou o motivo da falha).
 - Enquanto o `dist\Reco` velho existir, `Reco.exe --transcribe` segue nele. O casco (Fase 3) repassa
   `--transcribe` ao motor; o `--selftest` se chama direto no motor.

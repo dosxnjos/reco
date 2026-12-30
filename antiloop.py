@@ -43,7 +43,7 @@ import unicodedata
 REPETICOES_MAX = 3      # o mesmo n-grama seguido mais vezes que isso = loop (régua da issue)
 ENCHIMENTO_MAX = 2      # cópias seguidas que ficam de uma frase de enchimento
 _ENCHIMENTO = re.compile(
-    r"\b(?:e ai|muito obrigad[oa]|obrigad[oa] por assistir(?: ao video)?|obrigad[oa]|tchau|valeu|ate a proxima|um abraco|um beijo|beijos?|"
+    r"\b(?:e ai|(?:muito )?obrigad[oa] por assistir(?: ao video)?|muito obrigad[oa]|obrigad[oa]|tchau|valeu|ate a proxima|um abraco|um beijo|beijos?|"
     r"legendas? (?:pela|por) [\w ]*amara org|legendas?|inscreva se no canal|thank you(?: for watching)?|"
     r"thanks(?: for watching)?|you|bye)\b")
 CAUDA_PALAVRAS = 40     # quanto da fala a guarda lembra (8 palavras x 4 repetições = 32)

@@ -160,7 +160,9 @@ def _sair_do_laco(tr, pipe, cfg, window: "np.ndarray", prompt: str) -> "list | N
     res, txt = _sem_contexto(tr, pipe, cfg, window) if prompt else (None, "")
     if res is None:
         return None
-    return _julgar(tr, pipe, cfg, window, _trechos(res, txt, len(window) / SR), txt, False)
+    falas = _julgar(tr, pipe, cfg, window, _trechos(res, txt, len(window) / SR), txt, False)
+    lingua = str(getattr(cfg, "language", "") or "").strip("<|>")
+    return falas if any(na_escrita(t, lingua).strip() for _, t in falas) else None   # voltou nada: avisa
 
 
 def _julgar(tr, pipe, cfg, window: "np.ndarray", trechos: list, txt: str, pode_refazer: bool) -> list:

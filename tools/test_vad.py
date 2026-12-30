@@ -156,6 +156,9 @@ def laco() -> None:
     falas, ctx, _ = ouvir(pipe, [], "contexto")
     checa(falas == [] and ctx is None and len(pipe.chamadas) == 4,
           "laço em ruído: sem aviso e sem segunda rodada", f"{falas} {len(pipe.chamadas)}")
+    for volta in ("", "ありがとう"):
+        falas, _, _ = ouvir(Pipe(lambda p, n, v=volta: LACO if p else v), [(0, 4)], "contexto")
+        checa(falas is None, "laço com voz que volta nada ou outra escrita também avisa", f"{volta!r} {falas}")
     checa(vad.marca(61, 65, cfg_falso()) == "[trecho não transcrito, 01:01 a 01:05]"
           and vad.marca(0, 2, SimpleNamespace(language="<|en|>")) == "[part not transcribed, 00:00 to 00:02]",
           "o aviso sai na língua da transcrição")
@@ -221,7 +224,8 @@ def ao_vivo() -> None:
 
 def texto() -> None:
     for txt in ("E aí", "Obrigado. Obrigado.", " Thank you. ", "Tchau, tchau!",
-                "Legendas pela comunidade Amara.org", "Obrigado por assistir ao vídeo."):
+                "Legendas pela comunidade Amara.org", "Obrigado por assistir ao vídeo.",
+                "Muito obrigado por assistir."):
         checa(antiloop.so_enchimento(txt), f"é enchimento: {txt!r}")
     for txt in ("E aí ele confirmou o pedido", "Obrigado, segue o número 42", "Sim.", "Não.", "Да, конечно", "É aí."):
         checa(not antiloop.so_enchimento(txt), f"é fala: {txt!r}")
