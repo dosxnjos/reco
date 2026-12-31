@@ -384,6 +384,22 @@ glifo — `Treeview.heading()` aceita `image=`, mas trocar só o cabeçalho
 sem poder trocar as células abaixo dele criava uma mistura pior que a
 consistente hoje.
 
+## Cohere Nano e a reserva Whisper (0.3.5)
+
+`nano.py`. Opções → «Modelo»: `transcritor` = `whisper` (padrão) ou `nano`; `model` segue sendo o tamanho do
+Whisper. O Nano recebe **a mesma janela** que o Whisper (`vad.ouvir`, microfone já sem eco): janelas, horários
+e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
+
+- **Reserva por janela:** Nano vazio com voz no Silero, erro ou laço → Whisper `large-v3-turbo`, carregado só
+  na hora, sem contexto. Sem o Nano (1ª vez sem internet, falha ao carregar), tudo vai ao Whisper, com aviso.
+- **Modelo:** ONNX int8 com revisão e SHA256 fixados, baixado na 1ª vez para `models/cohere-transcribe-2-nano-int8`
+  (~490 MB). Só o filtro de áudio (`assets/nano/mel128.npz`) vai no instalador.
+- **Onde roda:** no processador, pelo OpenVINO; «Processar em» só vale para o Whisper.
+- **`--transcribe` (linha de comando) segue o Whisper** mesmo com o Nano escolhido: automações contam com o texto dele.
+- **«Modo de baixo uso»** (`baixo_uso`, desmarcado): na transcrição em lote, prioridade abaixo do normal; no
+  Nano, também `nano.NUCLEOS_BAIXO_USO` núcleos.
+- Provas: `tools/test_nano.py` (sem modelo) e `tools/comparar_nano.py` (mesmo texto que o `onnx-asr`).
+
 ## Config e persistência
 
 `~/.reco_config.json` via `load_config`/`save_config` (escrita atômica). Defaults
