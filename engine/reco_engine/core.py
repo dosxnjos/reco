@@ -90,6 +90,12 @@ class Core:
                 self._tr = reco.make_transcriber()
             return self._tr
 
+    def soltar_reserva(self, reco) -> None:
+        """Fim de gravação sem passada final: o Whisper de reserva do Nano sai da memória. Com um lote em curso,
+        fica (ele o solta ao terminar)."""
+        if self._tr is not None and not self.transcribing:
+            reco.nano.soltar(self._tr)
+
     def claim_transcription(self) -> None:
         """Um `pipe.generate` por vez: recusa com `busy` se já há transcrição (ou troca de modelo)."""
         with self.lock:

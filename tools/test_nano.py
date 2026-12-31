@@ -360,8 +360,16 @@ def solta_a_reserva() -> None:
     tr._pipe = n.reserva()                      # o Nano não abriu: o Whisper é o pipeline principal
     nano.soltar(tr)
     checa(n._reserva is not None, "quando é o pipeline principal, o Whisper fica")
-    tr.nano = None
-    nano.soltar(tr)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+    from reco_engine.core import Core
+    soltos = []
+    motor = SimpleNamespace(_tr=tr, transcribing=True)
+    fora = SimpleNamespace(nano=SimpleNamespace(soltar=soltos.append))
+    Core.soltar_reserva(motor, fora)
+    checa(soltos == [], "no motor, com um lote em curso a reserva fica")
+    motor.transcribing = False
+    Core.soltar_reserva(motor, fora)
+    checa(soltos == [tr], "sem lote, o fim da gravação solta")
 
 
 if __name__ == "__main__":

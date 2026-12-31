@@ -204,6 +204,8 @@ def decodificar(runtime, vocab: Vocabulario, audio: "np.ndarray", lingua: str, c
 class RuntimeOpenVINO:
     """Os dois grafos ONNX int8 no OpenVINO, na CPU. Trocar de runtime é trocar esta classe."""
 
+    APARELHO = "CPU"                    # a medição testa "GPU"; o app fica na CPU
+
     def __init__(self, pasta: Path, cache: Path, nucleos: int = 0):
         """`nucleos` 0 = sem limite (o padrão do OpenVINO)."""
         import openvino as ov
@@ -215,8 +217,8 @@ class RuntimeOpenVINO:
         # os alinhamentos (horário por palavra) não são usados: fora do grafo, para não serem calculados
         saidas = [enc.output("encoder_embeddings"), enc.output("encoder_mask")]
         enc = ov.Model(saidas, enc.get_parameters(), "encoder")
-        self._enc = core.compile_model(enc, "CPU", conf).create_infer_request()
-        self._dec = core.compile_model(str(pasta / "decoder-model.int8.onnx"), "CPU", conf).create_infer_request()
+        self._enc = core.compile_model(enc, self.APARELHO, conf).create_infer_request()
+        self._dec = core.compile_model(str(pasta / "decoder-model.int8.onnx"), self.APARELHO, conf).create_infer_request()
 
     def codificar(self, feats: "np.ndarray", n: "np.ndarray") -> tuple:
         r = self._enc.infer({"audio_signal": feats, "length": n})

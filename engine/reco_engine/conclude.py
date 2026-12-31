@@ -83,7 +83,7 @@ def _to_idle(core, forget: bool = False) -> None:
 
 
 def _save(core, rid, reco, path: Path) -> dict:
-    reco.nano.soltar(core._tr)      # fim da gravação sem passada final: o Whisper de reserva sai da memória
+    core.soltar_reserva(reco)
     _to_idle(core)
     return {"path": str(path)}
 
@@ -95,7 +95,7 @@ def _delete(core, rid, reco, path: Path) -> dict:
         raise EngineError("refused", f"não foi possível excluir: {short(e)}") from e
     if not ok:
         raise EngineError("refused", "não foi possível excluir")
-    reco.nano.soltar(core._tr)
+    core.soltar_reserva(reco)
     _to_idle(core, forget=True)
     return {"path": str(path), "deleted": True}
 

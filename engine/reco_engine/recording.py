@@ -118,6 +118,8 @@ def _stop_live(core, wait: bool) -> None:
         threading.Thread(target=_soltar_live_depois, args=(core, th, gen), name="live-solta", daemon=True).start()
     else:
         _soltar_live(core, gen)
+        if not wait:                        # sem passada final em seguida
+            core.soltar_reserva(boot.reco())
 
 
 LIVE_SOLTA_MAX_S = 120.0     # worker travado não prende a vaga para sempre
@@ -132,6 +134,7 @@ def _soltar_live(core, gen: int) -> None:
 def _soltar_live_depois(core, th, gen: int) -> None:
     th.join(LIVE_SOLTA_MAX_S)
     _soltar_live(core, gen)
+    core.soltar_reserva(boot.reco())
 
 
 # ------------------------------------------------------------ rec.start
