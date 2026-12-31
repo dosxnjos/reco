@@ -16,7 +16,7 @@ from .lingua import LANGS
 
 CASCO_PREFIX = "casco_"
 GAIN_KEYS = ("mic_gain", "sys_gain")
-BOOL_KEYS = ("diarize", "aec", "live")
+BOOL_KEYS = ("diarize", "aec", "live", "baixo_uso")
 PATH_KEYS = ("output_dir", "nota_dir", "mic_device", "sys_device", "language")
 
 
@@ -33,6 +33,8 @@ def _valid(key: str, v) -> bool:
         return isinstance(v, bool)
     if key == "language":
         return v is None or v in LANGS
+    if key == "transcritor":
+        return v in ("whisper", "nano")
     if key in PATH_KEYS:
         return v is None or isinstance(v, str)
     return isinstance(v, str)

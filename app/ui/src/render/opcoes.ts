@@ -1,4 +1,4 @@
-// Tela Opções: Visual e Aparência no topo, dispositivos, pastas, Processar em, ao vivo, idioma, atalho, iniciar com o
+// Tela Opções: Visual e Aparência no topo, dispositivos, pastas, Processar em, modelo, baixo uso, ao vivo, idioma, atalho, iniciar com o
 // Windows e versão. Durante a gravação, dispositivos e pastas ficam bloqueados com o motivo (estado durante-gravacao).
 import { t } from "../i18n";
 import { usar } from "../icones";
@@ -41,6 +41,8 @@ export function aplicarOpcoes(v: Vista, r: Refs, raiz: HTMLElement): void {
     texto(r["ajuda-dispositivo-texto"], msg); titulo(ajuda, msg);
   }
   raiz.querySelectorAll<HTMLElement>('[data-acao="processar"]').forEach((b) => marcar(b, "aria-pressed", String(b.dataset.valor === o.processar)));
+  raiz.querySelectorAll<HTMLElement>('[data-acao="modelo"]').forEach((b) => marcar(b, "aria-pressed", String(b.dataset.valor === o.transcritor)));
+  chave(r["baixo-uso"], r["baixo-uso-texto"], o.baixoUso);
   chave(r["ao-vivo"], r["ao-vivo-texto"], o.aoVivo);
   chave(r.atalho, r["atalho-texto"], o.atalho);
   chave(r.autostart, r["autostart-texto"], o.autostart);

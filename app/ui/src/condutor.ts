@@ -51,7 +51,7 @@ function arquivo(v: Vista, k: (typeof CONTEUDO)["normal"], e: string): void {
 function opcoes(v: Vista, k: (typeof CONTEUDO)["normal"], normal: boolean): void {
   Object.assign(v.o, {
     mics: [{ id: "{mic}", nome: k.mic }], siss: [{ id: "{sis}", nome: k.sis }], selMic: normal ? "auto:console" : "{mic}", selSis: normal ? "auto:console" : "{sis}",
-    pasta: k.pasta, notaDir: "", processar: "AUTO", aoVivo: false, atalho: false, atalhoOcupado: false, autostart: false,
+    pasta: k.pasta, notaDir: "", processar: "AUTO", transcritor: "whisper", baixoUso: false, aoVivo: false, atalho: false, atalhoOcupado: false, autostart: false,
     versaoApp: "0.1.0", versaoMotor: "0.1.0", padraoSis: k.padrao,
   });
 }

@@ -21,6 +21,8 @@ export function aplicarConfig(app: App, c: ConfigProto): void {
   if (!v.b.pasta) v.b.pasta = c.output_dir_efetivo;
   v.o.notaDir = typeof cfg.nota_dir === "string" ? cfg.nota_dir : "";
   v.o.processar = String(cfg.device ?? "AUTO").toUpperCase();
+  v.o.transcritor = cfg.transcritor === "nano" ? "nano" : "whisper";
+  v.o.baixoUso = cfg.baixo_uso === true;
   v.o.aoVivo = !!cfg.live; v.g.aoVivo = !!cfg.live;
   v.o.atalho = cfg.casco_atalho === true;
   v.g.ganhoMic = Number(cfg.mic_gain ?? 1); v.g.ganhoSis = Number(cfg.sys_gain ?? 1);

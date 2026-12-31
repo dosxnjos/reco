@@ -35,12 +35,14 @@ from antiloop import sem_eco, texto_corrido      # tira o eco entre janelas, fal
 from captura import CAP_BUFFER_S, TravaEscrita, ler_canal   # buffer de 1 s, dreno e trava do MP3 (#17)
 from aec_guarda import sem_piora                 # régua local da rede do cancel_echo (#21, E4b)
 import vad                                        # corte por volume e o que o Silero diz de cada janela
+import nano                                       # Cohere Nano como transcritor, com o Whisper de reserva
+from sistema import idioma_do_sistema as _system_lang
 from vad import agrupar_segmentos, segmentar_por_vad
 
 IS_FROZEN = getattr(sys, "frozen", False)   # running as a PyInstaller .exe?
 APP_NAME    = "Reco"
 APP_TITLE   = "Reco"
-APP_VERSION = "0.3.4"   # = tauri.conf.json: o motor compara o release Latest com este número
+APP_VERSION = "0.3.5"   # = tauri.conf.json: o motor compara o release Latest com este número
 GITHUB_REPO = "dosxnjos/reco"
 
 # ── Theme ─────────────────────────────────────────────────────────────────────
@@ -120,6 +122,8 @@ _CFG_DEFAULTS: dict = {
     # ~25% speed and 828 MB, and is worth both. See
     # roadmap/2026-07-29-transcricao-precisa-rapida-e-aec.md § 1.2.
     "model":       "large-v3-turbo",
+    "transcritor": "whisper",  # "whisper" | "nano" (Cohere Nano, o Whisper cobre o que ele não ouvir)
+    "baixo_uso":   False,     # «Modo de baixo uso»: a transcrição cede a vez (nano.em_lote)
     "device":      "AUTO",    # OpenVINO device pref: AUTO | NPU | GPU | CPU
     "diarize":     True,      # channel-based diarization (mic = "Eu", system = others)
     "aec":         True,      # cancel PC-audio echo bleeding into the mic
@@ -275,25 +279,6 @@ def set_dark_titlebar(win):
 
 
 # ── i18n (PT default; EN translations keyed by the PT string) ──────────────────
-def _system_lang() -> str:
-    """Best-effort: 'pt' or 'pl' if the system UI/locale is Portuguese or Polish, else 'en'."""
-    try:
-        lcid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
-        return {0x16: "pt", 0x15: "pl"}.get(lcid & 0x3ff, "en")  # LANG_PORTUGUESE, LANG_POLISH
-    except Exception:
-        pass
-    try:
-        import locale
-        loc = (locale.getlocale()[0] or "").lower()
-        if loc.startswith(("pt", "portug")):
-            return "pt"
-        if loc.startswith(("pl", "polish")):
-            return "pl"
-    except Exception:
-        pass
-    return "en"
-
-
 LANG = "pt"
 
 _TR_EN = {
@@ -426,6 +411,9 @@ _TR_EN = {
     "Sem internet — usando o modelo '{size}' embutido.":
         "No internet — using the bundled '{size}' model.",
     "Preparando modelo no {dev}…": "Preparing model on {dev}…",
+    "Baixando o Cohere Nano (primeira vez, {mb} MB)…": "Downloading Cohere Nano (first time, {mb} MB)…",
+    "Preparando o Cohere Nano…": "Preparing Cohere Nano…",
+    "Cohere Nano indisponível — usando o Whisper turbo.": "Cohere Nano unavailable — using Whisper turbo.",
     "Carregando áudio…": "Loading audio…",
     "Atualizando modelo…": "Updating model…",
     "Modelo atualizado.": "Model updated.",
@@ -1233,12 +1221,6 @@ def check_app_update():
 CANCELLED = "__cancelled__"   # sentinel: transcription stopped by the user
 
 
-PROMPTS = {
-    "pt": ("Reunião de trabalho em português brasileiro com alguns termos "
-           "técnicos em inglês. Nomes de marcas e siglas em inglês são comuns."),
-    "en": ("Work meeting in English with some product names and acronyms."),
-}
-
 # Prompt do resumo IA (ação ✦ da biblioteca): PROMPT_RESUMO mora em i18n_prompts.py.
 
 # Speaker labels for channel-based diarization (mic = you; system loopback = who-
@@ -1939,6 +1921,7 @@ class OVTranscriber:
     def __init__(self):
         self._pipe    = None
         self._key     = None        # (size, device) the live pipeline was built for
+        self.nano     = None        # nano.Nano, enquanto o modelo escolhido for o Cohere Nano
         self._size    = _CFG_DEFAULTS["model"]
         self._devpref = "AUTO"
         self._lock    = threading.Lock()
@@ -1959,9 +1942,16 @@ class OVTranscriber:
         with self._lock:
             size, devpref = self._size, self._devpref
         device = resolve_device(devpref)
+        if size == nano.MODELO:               # Cohere Nano, com o Whisper de reserva (0.3.5)
+            return nano.abrir(self, device, progress_cb, _user_data_dir(), tf)
+        self.nano = None
         key = (size, device)
         if self._pipe is not None and self._key == key:
             return self._pipe
+        self._pipe, self._key = self._abrir_whisper(size, device, progress_cb), key
+        return self._pipe
+
+    def _abrir_whisper(self, size, device, progress_cb):
         model_dir = ensure_ov_model(size, progress=progress_cb)
         import openvino_genai as og
         cache = _user_data_dir() / "ovcache"
@@ -1984,7 +1974,6 @@ class OVTranscriber:
             marca.touch()
         except Exception:
             pass          # cosmetic only: at worst the warning shows again
-        self._pipe, self._key = pipe, key
         return pipe
 
     # Near-silent 30 s windows are skipped: Whisper has no built-in VAD and tends
@@ -2221,6 +2210,7 @@ class OVTranscriber:
                    progress_cb=None, done_cb=None):
         self._cancel.clear()
 
+        @nano.em_lote(self)      # «Modo de baixo uso»: o processo cede a vez enquanto transcreve
         def run():
             try:
                 pipe = self._pipeline(progress_cb)
@@ -2767,7 +2757,7 @@ class App(tk.Tk):
                                     sys=self._cfg.get("sys_gain", 1.0))
         self._transcriber  = make_transcriber()
         if self._transcriber:
-            self._transcriber.set_model(self._cfg.get("model", _CFG_DEFAULTS["model"]))
+            nano.aplicar(self._transcriber, self._cfg)
             self._transcriber.set_device(self._cfg.get("device", "AUTO"))
         self._transcribing = False
         self._live         = None     # LiveTranscriber ativo durante a gravação (Fase 3)
@@ -4095,7 +4085,7 @@ class App(tk.Tk):
 
         self._transcribing = True
         status_cb(tf("Transcrevendo {n}…", n=path.name))
-        self._transcriber.set_model(self._cfg.get("model", _CFG_DEFAULTS["model"]))
+        nano.aplicar(self._transcriber, self._cfg)
         self._transcriber.set_device(self._cfg.get("device", "AUTO"))
 
         # Channel diarization + echo cancellation only apply to Reco's own
@@ -5050,7 +5040,7 @@ if __name__ == "__main__":
                            encoding="utf-8")
             sys.exit(2)
         cfg = load_config()
-        tr.set_model(cfg.get("model", _CFG_DEFAULTS["model"]))
+        nano.aplicar(tr, cfg)
         tr.set_device(cfg.get("device", "AUTO"))
         ev = threading.Event(); out = {}
         tr.transcribe(

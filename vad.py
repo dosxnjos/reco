@@ -133,6 +133,9 @@ def ouvir(tr, pipe, cfg, window: "np.ndarray") -> tuple:
     `contexto`: os textos que a 0.3.3 levaria para a janela seguinte, ou None se ela descartaria a
     janela e zeraria o contexto. O que se tira ou se refaz aqui **não** muda o contexto: uma janela
     mexida não muda o texto das outras."""
+    proprio = getattr(pipe, "ouvir", None)                  # outro transcritor (`nano.Nano`)
+    if proprio is not None:
+        return proprio(tr, cfg, window)
     prompt = cfg.initial_prompt
     try:
         res, txt = tr._generate_sem_loop(pipe, cfg, window)

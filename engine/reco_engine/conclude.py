@@ -39,7 +39,7 @@ def make_live(core, reco, cfg: dict) -> tuple:
         core.live_active = True
         core.live_gen += 1
     # modelo e device do config, como o App faz no __init__ (reco.py:2881-2882)
-    tr.set_model(cfg.get("model", reco._CFG_DEFAULTS["model"]))
+    reco.nano.aplicar(tr, cfg)
     tr.set_device(cfg.get("device", "AUTO"))
     me = reco._spk_me()
 

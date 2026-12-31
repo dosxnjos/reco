@@ -40,7 +40,7 @@ def progress_emitter(core, rid, reco) -> Callable[[str], None]:
 def _options(reco, path: Path) -> dict:
     cfg = reco.load_config()
     reco_rec = reco.is_reco_recording(path)
-    return {"model": cfg.get("model", reco._CFG_DEFAULTS["model"]), "device": cfg.get("device", "AUTO"),
+    return {"model": reco.nano.escolhido(cfg), "baixo_uso": bool(cfg.get("baixo_uso")), "device": cfg.get("device", "AUTO"),
             "diarize": bool(cfg.get("diarize")) and reco_rec, "aec": bool(cfg.get("aec")) and reco_rec}
 
 
@@ -64,6 +64,7 @@ def run_transcription(core, rid, path: Path, on_claimed: Callable[[], None] | No
 def _transcribe(core, rid, reco, tr, path: Path) -> str:
     opt = _options(reco, path)
     tr.set_model(opt["model"])
+    tr.baixo_uso = opt["baixo_uso"]
     tr.set_device(opt["device"])
     done = threading.Event()
     out: dict = {}

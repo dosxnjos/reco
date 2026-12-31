@@ -49,7 +49,7 @@ export interface VistaArquivo {
   pct: number | null; falta: string; saida: string; saidaPath: string; erroTitulo: string; erroNota: string; erroLinha: string;
 }
 export interface VistaOpcoes {
-  mics: Disp[]; siss: Disp[]; selMic: string; selSis: string; pasta: string; notaDir: string; processar: string;
+  mics: Disp[]; siss: Disp[]; selMic: string; selSis: string; pasta: string; notaDir: string; processar: string; transcritor: string; baixoUso: boolean;
   aoVivo: boolean; atalho: boolean; atalhoOcupado: boolean; autostart: boolean; versaoApp: string; versaoMotor: string; padraoSis: string;
 }
 

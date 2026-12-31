@@ -1,6 +1,6 @@
 """CLIs herdadas do `reco.py`, iguais a `reco.py:5132-5179` (F2-D17): nada de servidor nem mutex.
 
-- `--selftest`: grava `%TEMP%\\reco_selftest.txt` com as 6 linhas de diagnóstico e sai com 0;
+- `--selftest`: grava `%TEMP%\\reco_selftest.txt` com as 7 linhas de diagnóstico e sai com 0;
 - `--transcribe <áudio> [--diarize]`: grava `with_suffix(".txt")`, log em `%TEMP%\\reco_transcribe_log.txt`
   (termina em `OK -> <caminho>`), exit 2 em erro; AEC só com `--diarize`.
 O stdout fica vazio: o fd 1 vai para o stderr antes do `import reco`.
@@ -31,6 +31,15 @@ def _silero(reco) -> str:
     return "ok" if p is not None and len(p) else f"falhou: {reco.vad.erro() or 'sem resultado'}"
 
 
+def _nano(reco) -> str:
+    """"ok" se o filtro de áudio do Nano vai no pacote; o modelo em si baixa depois, não vem no instalador."""
+    try:
+        feats, _ = reco.nano.caracteristicas(reco.np.zeros(8000, reco.np.float32))
+        return "ok" if feats.shape[1] == 128 else f"falhou: forma {feats.shape}"
+    except Exception as e:  # noqa: BLE001
+        return f"falhou: {type(e).__name__}: {e}"
+
+
 def selftest(reco) -> int:
     has_ov, has_mlx = reco.HAS_OV, reco.HAS_MLX
     devs = reco.ov_available_devices() if has_ov else []
@@ -43,6 +52,7 @@ def selftest(reco) -> int:
         f"resolved(AUTO)={reco.resolve_device('AUTO') if has_ov else 'n/a'}",
         f"transcription_available={(has_ov or has_mlx) and reco.HAS_AV}",
         f"silero={_silero(reco) if has_ov else 'n/a'}",     # `engine/build.py` reprova o motor sem ele
+        f"nano={_nano(reco) if has_ov else 'n/a'}",
     ]
     Path(tempfile.gettempdir(), "reco_selftest.txt").write_text(
         "\n".join(lines) + "\n", encoding="utf-8")
@@ -60,6 +70,8 @@ def transcribe(reco, argv: list) -> int:
         log.write_text("ERROR: transcription backend/PyAV unavailable\n", encoding="utf-8")
         return 2
     cfg = reco.load_config()
+    # Sempre o Whisper, mesmo com o Cohere Nano escolhido no app: esta linha de comando é usada por automações
+    # que já contam com o texto dele; o motor delas não muda por uma opção de tela.
     tr.set_model(cfg.get("model", reco._CFG_DEFAULTS["model"]))
     tr.set_device(cfg.get("device", "AUTO"))
     ev, out = threading.Event(), {}
