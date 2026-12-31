@@ -230,9 +230,10 @@ def abrir(tr, device: str, progresso, dados: Path, tf):
     carregar): devolve o próprio Whisper turbo, com o contexto de sempre, e tenta o Nano de novo depois."""
     nucleos = NUCLEOS_BAIXO_USO if getattr(tr, "baixo_uso", False) else 0
     if tr.nano is None or (tr.nano.device, tr.nano.nucleos) != (device, nucleos):
-        tr.nano = Nano(dados / "models" / PASTA, dados / "ovcache",
-                       lambda: tr._abrir_whisper(RESERVA, device, None), nucleos=nucleos)
-        tr.nano.device = device
+        novo = Nano(dados / "models" / PASTA, dados / "ovcache",
+                    lambda: tr._abrir_whisper(RESERVA, device, novo.progresso), nucleos=nucleos)
+        tr.nano, novo.device = novo, device
+    tr.nano.progresso = progresso          # quem avisar se a reserva precisar baixar ou compilar
     if tr.nano.preparar(progresso, tf):
         tr._pipe, tr._key = tr.nano, (MODELO, device)
     else:
@@ -250,7 +251,8 @@ class Nano:
         self._abrir_runtime, self._abrir_reserva = runtime, abrir_reserva
         self._runtime = self._vocab = self._reserva = None
         self._falhou_em = None
-        self._trava = threading.Lock()
+        self._trava, self._trava_reserva, self._trava_infer = threading.Lock(), threading.Lock(), threading.Lock()
+        self.progresso = None
         self.usos_da_reserva = 0
 
     @property
@@ -258,7 +260,10 @@ class Nano:
         return self._runtime is not None
 
     def preparar(self, progresso, tf) -> bool:
-        """Baixa (se falta) e carrega o Nano. False = indisponível agora; a reserva ouve tudo."""
+        """Baixa (se falta) e carrega o Nano. False = indisponível agora; a reserva ouve tudo.
+        Sem `progresso` (o ao vivo) não baixa: seriam 490 MB calados, com a transcrição seguinte esperando."""
+        if progresso is None and self._runtime is None and not presente(self.pasta):
+            return False
         with self._trava:
             if self._runtime is not None:
                 return True
@@ -285,7 +290,7 @@ class Nano:
                 return False
 
     def reserva(self):
-        with self._trava:
+        with self._trava_reserva:
             if self._reserva is None:
                 self._reserva = self._abrir_reserva()
             return self._reserva
@@ -311,7 +316,8 @@ class Nano:
         texto = None
         if self._runtime is not None:
             try:
-                texto = decodificar(self._runtime, self._vocab, pedaco, lingua, tr._cancel)
+                with self._trava_infer:     # o ao vivo que passou do tempo ainda pode estar aqui
+                    texto = decodificar(self._runtime, self._vocab, pedaco, lingua, tr._cancel)
             except Exception as e:
                 print(f"[nano] falhou numa janela: {type(e).__name__}: {e}")
         if tr._cancel.is_set():

@@ -192,9 +192,15 @@ def download_e_troca() -> None:
     nano.presente, nano.baixar = (lambda pasta: False), sem_internet
     reco.OVTranscriber._abrir_whisper, reco.resolve_device = whisper_falso, (lambda pref: "CPU")
     try:
+        vivo = reco.OVTranscriber()
+        vivo.set_model(nano.MODELO)
+        checa(isinstance(vivo._pipeline(None), Whisper) and not baixadas,
+              "ao vivo sem o modelo no disco: Whisper, sem baixar calado")
+        abertos.clear()
         tr, avisos = reco.OVTranscriber(), []
         tr.set_model(nano.MODELO)
         pipe = tr._pipeline(avisos.append)
+        checa(tr.nano.progresso is not None, "a reserva avisa o progresso de quem pediu")
         checa(isinstance(pipe, Whisper) and tr._key == (nano.RESERVA, "CPU") and abertos == [nano.RESERVA]
               and any("indisponível" in a for a in avisos), "sem internet na 1ª vez: Whisper turbo, com aviso",
               str(avisos))

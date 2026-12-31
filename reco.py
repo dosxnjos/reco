@@ -5040,7 +5040,7 @@ if __name__ == "__main__":
                            encoding="utf-8")
             sys.exit(2)
         cfg = load_config()
-        nano.aplicar(tr, cfg)
+        tr.set_model(cfg.get("model", _CFG_DEFAULTS["model"]))     # sempre Whisper: automações contam com ele
         tr.set_device(cfg.get("device", "AUTO"))
         ev = threading.Event(); out = {}
         tr.transcribe(
