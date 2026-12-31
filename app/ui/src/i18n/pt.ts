@@ -160,7 +160,7 @@ export const pt = {
   "o.processar": "Processar em",
   "o.processar-ajuda": "Auto escolhe sozinho o jeito mais rápido neste computador. Só mude se a transcrição falhar.",
   "o.modelo": "Modelo",
-  "o.modelo-ajuda": "O Cohere Nano baixa 490 MB na primeira vez e usa o processador; o que ele não ouvir, o Whisper cobre.",
+  "o.modelo-ajuda": "O Cohere Nano baixa 490 MB na primeira vez e usa o processador. Só no trecho que ele não entender, o Whisper é carregado para ouvir; depois sai da memória.",
   "o.baixo-uso": "Modo de baixo uso",
   "o.baixo-uso-ajuda": "A transcrição cede a vez aos outros programas e pode demorar mais.",
   "o.ao-vivo": "Texto ao vivo durante a gravação",

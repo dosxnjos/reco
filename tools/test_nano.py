@@ -125,6 +125,10 @@ def janelas() -> None:
     falas, ctx = ouvir(n, RUIDO)
     checa(falas == [] and ctx == [] and n.contas["reservas"] == 0, "janela vazia em ruído: nada, sem Whisper")
 
+    n = pronto(Runtime(""), Whisper("Þetta er það"))
+    falas, ctx = ouvir(n, [(0, 0.15)])                              # ~5 quadros firmes: sobra de eco
+    checa(falas == [] and ctx == [] and n.contas["reservas"] == 0, "vazio com um fiapo de voz: sem Whisper")
+
     n = pronto(Runtime(""), Whisper())
     falas, _ = ouvir(n, None)
     checa(n.contas["reservas"] == 1 and falas, "sem Silero, vazio vai à reserva")
@@ -301,10 +305,69 @@ def ao_vivo() -> None:
     checa(textos == ["ao vivo"] and live._contexto["mic"] == "ao vivo", "ao vivo pelo Nano", str(textos))
 
 
+def duas_formas() -> None:
+    """A mesma janela com e sem o Whisper; a forma «marca» tem de sair igual da derivada do registro."""
+    voz_longa, voz_curta = [(0, 2)], [(0, 0.5)]                 # ~62 e ~16 quadros firmes: fala e um «sim»
+    casos = [("vazio com fala", "", voz_longa), ("vazio com um «sim»", "", voz_curta),
+             ("laço com voz curta", LACO, voz_curta), ("erro com fala", RuntimeError("x"), voz_longa),
+             ("vazio sem Silero", "", None), ("vazio em ruído", "", RUIDO)]
+    esperado_marca = [True, False, True, True, True, False]
+    try:
+        for (nome, texto, voz), marca in zip(casos, esperado_marca, strict=True):
+            notas = []
+            nano.RESERVA_NAS_JANELAS = True
+            com = pronto(Runtime(texto), Whisper())
+            com.anotar = notas.append
+            ouvir(com, voz)
+            nano.RESERVA_NAS_JANELAS = False
+            sem = pronto(Runtime(texto), Whisper())
+            falas, ctx = ouvir(sem, voz)
+            derivada = bool(notas[0].get("marca"))
+            checa((falas is None) == marca == derivada and sem.contas["reservas"] == 0 and (marca or falas == []),
+                  f"sem reserva, {nome}: {'marca' if marca else 'nada'}, sem carregar o Whisper", f"{falas} {derivada}")
+        audio = seno(80)
+        audio[int(30 * SR):int(30.3 * SR)] = 0
+        n = pronto(Runtime("primeira", "", "terceira"), Whisper())
+        falas, _ = ouvir(n, VOZ, audio=audio)
+        checa(len(falas) == 3 and falas[1] == (list(nano.partir(audio))[1][0], "[trecho não transcrito]"),
+              "pedaço perdido no meio da janela longa ganha marca, não some", str(falas))
+    finally:
+        nano.RESERVA_NAS_JANELAS = True
+    notas = []
+    n = pronto(Runtime(""), Whisper("o whisper ouviu"))
+    n.anotar = notas.append
+    ouvir(n, VOZ)
+    checa(n.devolvido == {"texto": 1} and notas[0]["reserva"] == "texto" and notas[0]["motivo"] == "vazio",
+          "a reserva é contada pelo que devolveu", str(n.devolvido))
+    casos = [(None, None, "marca"), ([], [], "nada"), ([], ["E aí."], "enchimento"),
+             ([(0.0, "Þetta er það")], ["x"], "islandês"), ([(0.0, "Obrigado.")], ["x"], "enchimento ou outra escrita")]
+    cfg = SimpleNamespace(language="<|pt|>")
+    obtido = [nano.classificar(f, c, cfg) for f, c, _ in casos]
+    checa(obtido == [e for _, _, e in casos], "classes do que a reserva devolve", str(obtido))
+
+
+def solta_a_reserva() -> None:
+    n = pronto(Runtime(""), Whisper())
+    tr = reco.OVTranscriber()
+    tr.nano, tr._pipe = n, n
+    with nano.em_lote(tr):
+        ouvir(n, VOZ)
+        checa(n._reserva is not None, "a reserva fica carregada durante o lote")
+    checa(n._reserva is None, "e sai da memória ao fim dele")
+    ouvir(n, VOZ)
+    nano.soltar(tr)
+    checa(n._reserva is None and n.contas["reservas"] == 2, "fim do ao vivo também solta; o próximo uso recarrega")
+    tr._pipe = n.reserva()                      # o Nano não abriu: o Whisper é o pipeline principal
+    nano.soltar(tr)
+    checa(n._reserva is not None, "quando é o pipeline principal, o Whisper fica")
+    tr.nano = None
+    nano.soltar(tr)
+
+
 if __name__ == "__main__":
     reco.LANG = "pt"
     for prova in (janelas, longa, no_canal, download_e_troca, download_conferido, escolha_e_audio, prioridade,
-                  ao_vivo):
+                  ao_vivo, duas_formas, solta_a_reserva):
         prova()
     print(f"cohere nano: falhas {len(FALHAS)}")
     sys.exit(1 if FALHAS else 0)

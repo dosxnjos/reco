@@ -155,7 +155,7 @@ export const en: Record<Chave, string> = {
   "o.processar": "Process on",
   "o.processar-ajuda": "Auto picks the fastest way on this computer by itself. Change it only if transcription fails.",
   "o.modelo": "Model",
-  "o.modelo-ajuda": "Cohere Nano downloads 490 MB the first time and runs on the CPU; Whisper covers what it misses.",
+  "o.modelo-ajuda": "Cohere Nano downloads 490 MB the first time and runs on the CPU. Whisper is loaded only for a part it can't make out, then released.",
   "o.baixo-uso": "Low usage mode",
   "o.baixo-uso-ajuda": "Transcription gives way to other programs and may take longer.",
   "o.ao-vivo": "Live text while recording",

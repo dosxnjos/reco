@@ -164,7 +164,7 @@ export const pl: Record<Chave, string> = {
   "o.processar": "Uruchom na",
   "o.processar-ajuda": "Opcja „Auto” sama wybiera najszybszy sposób na tym komputerze. Zmieniaj tylko wtedy, gdy transkrypcja się nie udaje.",
   "o.modelo": "Model",
-  "o.modelo-ajuda": "Cohere Nano pobiera 490 MB za pierwszym razem i działa na procesorze; czego nie usłyszy, przejmie Whisper.",
+  "o.modelo-ajuda": "Cohere Nano pobiera 490 MB za pierwszym razem i działa na procesorze. Whisper ładuje się tylko dla niezrozumiałego fragmentu, potem zwalnia pamięć.",
   "o.baixo-uso": "Tryb małego zużycia",
   "o.baixo-uso-ajuda": "Transkrypcja ustępuje innym programom i może trwać dłużej.",
   "o.ao-vivo": "Tekst na żywo podczas nagrywania",

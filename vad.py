@@ -252,6 +252,12 @@ def agrupar_segmentos(segs: list, sr: int, alvo_s: float) -> list:
 _MARCA = {"en": ("part not transcribed", "to"), "pl": ("fragment bez transkrypcji", "do")}
 
 
+def aviso(cfg=None) -> str:
+    """A marca sem horário, para quando só um pedaço da janela se perdeu (o horário vai na linha dele)."""
+    lingua = str(getattr(cfg, "language", "") or "").strip("<|>")
+    return f"[{_MARCA.get(lingua, ('trecho não transcrito', 'a'))[0]}]"
+
+
 def marca(ini_s: float, fim_s: float, cfg=None) -> str:
     """O aviso no lugar da janela que caiu em laço em todas as tentativas, na língua da transcrição."""
     a, b = int(ini_s), int(fim_s + 0.999)

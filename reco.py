@@ -122,7 +122,7 @@ _CFG_DEFAULTS: dict = {
     # ~25% speed and 828 MB, and is worth both. See
     # roadmap/2026-07-29-transcricao-precisa-rapida-e-aec.md § 1.2.
     "model":       "large-v3-turbo",
-    "transcritor": "whisper",  # "whisper" | "nano" (Cohere Nano, o Whisper cobre o que ele não ouvir)
+    "transcritor": "whisper",  # "whisper" | "nano" (Cohere Nano; a reserva em nano.RESERVA_NAS_JANELAS)
     "baixo_uso":   False,     # «Modo de baixo uso»: a transcrição cede a vez (nano.em_lote)
     "device":      "AUTO",    # OpenVINO device pref: AUTO | NPU | GPU | CPU
     "diarize":     True,      # channel-based diarization (mic = "Eu", system = others)

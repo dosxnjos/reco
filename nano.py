@@ -3,8 +3,10 @@
 Fora do `reco.py` porque ele não cresce (trava `tools/tamanho.json`).
 
 O Nano recebe a **mesma janela** que o Whisper receberia (`vad.ouvir`, no microfone já sem eco): janelas,
-horários e separação de quem fala não mudam. A reserva entra por janela quando o Nano volta vazio e o Silero vê
-voz, quando ele falha ou quando cai em laço; o Whisper só é carregado nessa hora.
+horários e separação de quem fala não mudam. O trecho que ele não entende (vazio com voz firme, erro ou laço) segue
+uma das duas formas, escolhida em `RESERVA_NAS_JANELAS`: o Whisper turbo ouve só aquele trecho (carregado nessa
+hora, solto no fim da gravação) ou o trecho sai marcado como não transcrito. Nas duas, o Whisper ouve tudo quando
+o Nano não abre.
 
 O modelo é a exportação ONNX int8 do Nano (istupakov, sobre o CohereLabs/cohere-transcribe-2.0-nano, Apache 2.0),
 com revisão fixada e conferida por SHA256: só dados, nenhum código. Baixa na primeira vez (~490 MB); não vai no
@@ -18,6 +20,7 @@ import hashlib
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -44,6 +47,9 @@ CAMADAS_E_LADOS, KV = 8, 512            # cache do decodificador: 4 camadas × (
 ESPERA_NOVA_TENTATIVA_S = 300           # sem internet, o ao vivo não tenta baixar a cada janela
 NUCLEOS_BAIXO_USO = 4                   # «Modo de baixo uso»: o Nano roda no processador (o Whisper, na placa)
 ABAIXO_DO_NORMAL = 0x4000               # classe de prioridade do Windows
+RESERVA_NAS_JANELAS = True              # False: o trecho que o Nano não entende sai marcado, sem Whisper
+MARCA_MIN_FIRMES = 29                   # quadros de voz firme (~0,9 s) para o vazio virar marca: fala real tem
+                                        # 29 ou mais (medida de 29/12, `vad.MIN_FIRMES`); um «sim» solto, menos
 
 
 def _prioridade(classe: int | None = None) -> int:
@@ -63,17 +69,26 @@ def _prioridade(classe: int | None = None) -> int:
         return 0
 
 
+def soltar(tr) -> None:
+    """Fim da gravação ou do lote: o Whisper de reserva sai da memória. Quando ele é o pipeline principal (o Nano
+    não abriu), fica."""
+    n = getattr(tr, "nano", None)
+    if n is not None and tr._pipe is n:
+        n.soltar_reserva()
+
+
 @contextlib.contextmanager
 def em_lote(tr):
     """Transcrição em lote com o «Modo de baixo uso» marcado (Nano ou Whisper): prioridade abaixo do normal,
     devolvida ao fim. Os threads de captura sobem a própria prioridade (`captura.ler_canal`), então gravar
-    durante a transcrição não muda."""
+    durante a transcrição não muda. Ao fim, com ou sem o baixo uso, a reserva é solta."""
     antes = _prioridade(ABAIXO_DO_NORMAL) if getattr(tr, "baixo_uso", False) else 0
     try:
         yield
     finally:
         if antes:
             _prioridade(antes)
+        soltar(tr)
 
 
 def escolhido(cfg: dict) -> str:
@@ -213,6 +228,51 @@ class RuntimeOpenVINO:
         return np.array(r[0]), np.array(r[1])
 
 
+class RuntimeOnnx:
+    """Os mesmos grafos no `onnxruntime`, que é o que o `onnx-asr` usa. Só entra se o texto do OpenVINO diferir
+    do dele (`tools/comparar_nano.py`); aí `RUNTIME` aponta para cá e o `.spec` deixa de excluir o pacote."""
+
+    def __init__(self, pasta: Path, cache: Path, nucleos: int = 0):
+        import onnxruntime
+        opcoes = onnxruntime.SessionOptions()
+        if nucleos:
+            opcoes.intra_op_num_threads = nucleos
+        self._enc, self._dec = (
+            onnxruntime.InferenceSession(str(pasta / f"{n}-model.int8.onnx"), opcoes, providers=["CPUExecutionProvider"])
+            for n in ("encoder", "decoder"))
+
+    def codificar(self, feats: "np.ndarray", n: "np.ndarray") -> tuple:
+        return tuple(self._enc.run(["encoder_embeddings", "encoder_mask"], {"audio_signal": feats, "length": n}))
+
+    def passo(self, ids, emb, mascara, memoria) -> tuple:
+        return tuple(self._dec.run(None, {"input_ids": ids, "encoder_embeddings": emb, "encoder_mask": mascara,
+                                          "decoder_mems": memoria})[:2])
+
+
+RUNTIME = RuntimeOpenVINO
+
+
+# ── O que fazer com o trecho que o Nano não entendeu ──────────────────────────
+def vira_marca(motivo: str, p) -> bool:
+    """Sem Whisper: o trecho sai marcado? Laço com voz, sim; vazio ou erro, só com voz bastante. Sem Silero,
+    sim (não dá para saber). Quem chama já descartou o que não tem voz nenhuma."""
+    if p is None:
+        return True
+    return motivo == "laco" or vad.firmes(p) >= MARCA_MIN_FIRMES
+
+
+def classificar(falas: list | None, contexto: list | None, cfg) -> str:
+    """O que a reserva devolveu, para a conta (o texto não vai ao log)."""
+    if falas is None:
+        return "marca"
+    texto = " ".join(t for _, t in falas)
+    if not texto:
+        return "enchimento" if contexto else "nada"
+    if any(c in texto for c in "þðÞÐ"):
+        return "islandês"
+    return "enchimento ou outra escrita" if vad._vazio(texto, cfg) else "texto"
+
+
 def partir(audio: "np.ndarray"):
     """(início em s, pedaço): acima de 35 s, corta no décimo de segundo mais quieto entre 20 e 35 s."""
     ini = 0
@@ -241,19 +301,30 @@ def abrir(tr, device: str, progresso, dados: Path, tf):
     return tr._pipe
 
 
+def _motivo(tr, texto: str | None, lingua: str) -> str | None:
+    """Por que o texto do Nano não serve: "erro", "laco", "vazio" (ou só outra escrita); None = serve."""
+    if texto is None:
+        return "erro"
+    if tr._degenerado(texto):
+        return "laco"
+    return None if na_escrita(texto, lingua).strip() else "vazio"
+
+
 # ── O transcritor que o `reco.py` usa ─────────────────────────────────────────
 class Nano:
     """Faz o papel do pipeline: o `vad.ouvir` entrega cada janela a `ouvir`."""
 
-    def __init__(self, pasta: Path, cache: Path, abrir_reserva, runtime=RuntimeOpenVINO, nucleos: int = 0):
+    def __init__(self, pasta: Path, cache: Path, abrir_reserva, runtime=None, nucleos: int = 0):
         """`abrir_reserva()` → o WhisperPipeline do turbo (chamado só quando uma janela precisa)."""
         self.pasta, self.cache, self.nucleos = pasta, cache, nucleos
-        self._abrir_runtime, self._abrir_reserva = runtime, abrir_reserva
+        self._abrir_runtime, self._abrir_reserva = runtime or RUNTIME, abrir_reserva
         self._runtime = self._vocab = self._reserva = None
         self._falhou_em = None
         self._trava, self._trava_reserva, self._trava_infer = threading.Lock(), threading.Lock(), threading.Lock()
         self.progresso = None
         self.usos_da_reserva = 0
+        self.devolvido = Counter()              # o que a reserva devolveu, por `classificar`
+        self.anotar = None                      # medição: recebe um dict por trecho
 
     @property
     def pronto(self) -> bool:
@@ -295,41 +366,75 @@ class Nano:
                 self._reserva = self._abrir_reserva()
             return self._reserva
 
+    def soltar_reserva(self) -> None:
+        with self._trava_reserva:
+            self._reserva = None
+
     def get_generation_config(self):
         return SimpleNamespace(language="<|pt|>", task="transcribe", return_timestamps=True,
                                initial_prompt="", do_sample=False, temperature=1.0)
 
     def ouvir(self, tr, cfg, window: "np.ndarray") -> tuple:
         """O mesmo contrato do `vad.ouvir`: (falas, contexto); falas None = avisar trecho não transcrito."""
-        falas, contexto, faltou = [], [], False
+        falas, contexto, perdidos = [], [], []
         for ini, pedaco in partir(window):
             if tr._cancel.is_set():
                 break
             novas, ctx = self._ouvir_pedaco(tr, cfg, pedaco)
-            faltou = faltou or novas is None
+            if novas is None:
+                perdidos.append(ini)
             falas += [(ini + i, tx) for i, tx in novas or []]
             contexto += ctx or []
-        return (None, None) if faltou and not falas else (falas, contexto)
+        if not perdidos:
+            return falas, contexto
+        if not falas:                           # a janela toda: quem chamou marca, com os horários dela
+            return None, None
+        falas += [(i, vad.aviso(cfg)) for i in perdidos]     # só um pedaço: a marca vai no horário dele
+        return sorted(falas, key=lambda f: f[0]), contexto
 
     def _ouvir_pedaco(self, tr, cfg, pedaco: "np.ndarray") -> tuple:
         lingua = str(cfg.language or "").strip("<|>")
-        texto = None
-        if self._runtime is not None:
-            try:
-                with self._trava_infer:     # o ao vivo que passou do tempo ainda pode estar aqui
-                    texto = decodificar(self._runtime, self._vocab, pedaco, lingua, tr._cancel)
-            except Exception as e:
-                print(f"[nano] falhou numa janela: {type(e).__name__}: {e}")
+        texto = self._ler(tr, pedaco, lingua)
         if tr._cancel.is_set():
             return [], []
         dur = pedaco.size / SR
-        if texto is not None and not tr._degenerado(texto) and na_escrita(texto, lingua).strip():
+        nota = {"dur": dur, "bruto": texto, "motivo": _motivo(tr, texto, lingua)}
+        if nota["motivo"] is None:
             # o mesmo julgamento do Whisper: enchimento sem voz sai; o contexto fica como veio
-            return vad._julgar(tr, None, cfg, pedaco, [(0.0, dur, texto)], texto, False), [texto]
+            saida = vad._julgar(tr, None, cfg, pedaco, [(0.0, dur, texto)], texto, False), [texto]
+        else:
+            saida = self._recuperar(tr, cfg, pedaco, nota)
+        nota["falas"] = saida[0]
+        if self.anotar:
+            self.anotar(nota)
+        return saida
+
+    def _ler(self, tr, pedaco: "np.ndarray", lingua: str) -> str | None:
+        """O texto cru do Nano; None se ele falhou."""
+        if self._runtime is None:
+            return None
+        try:
+            with self._trava_infer:             # o ao vivo que passou do tempo ainda pode estar aqui
+                return decodificar(self._runtime, self._vocab, pedaco, lingua, tr._cancel)
+        except Exception as e:
+            print(f"[nano] falhou numa janela: {type(e).__name__}: {e}")
+            return None
+
+    def _recuperar(self, tr, cfg, pedaco: "np.ndarray", nota: dict) -> tuple:
         p = vad.probabilidades(pedaco)
+        nota["firmes"] = None if p is None else vad.firmes(p)
         if p is not None and not vad.ha_voz(p):
-            return [], []                                       # ruído: nada a recuperar
-        return self._pela_reserva(tr, cfg, pedaco)
+            return [], []                       # ruído: nada a recuperar
+        if nota["motivo"] == "vazio" and p is not None and nota["firmes"] < vad.MIN_FIRMES:
+            return [], []   # sobra de eco ou estalo: aí o Whisper só inventa (islandês na gravação de 18/08)
+        nota["marca"] = vira_marca(nota["motivo"], p)
+        if not RESERVA_NAS_JANELAS:
+            return (None, None) if nota["marca"] else ([], [])
+        falas, contexto = self._pela_reserva(tr, cfg, pedaco)
+        nota["reserva"], nota["contexto"] = classificar(falas, contexto, cfg), contexto
+        self.devolvido[nota["reserva"]] += 1
+        print(f"[nano] reserva ({nota['motivo']}, {nota['firmes']} quadros de voz firme): {nota['reserva']}")
+        return falas, contexto
 
     def _pela_reserva(self, tr, cfg, pedaco: "np.ndarray") -> tuple:
         """A janela no Whisper turbo, sem contexto, pelo caminho de sempre (laço, enchimento)."""

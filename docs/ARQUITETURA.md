@@ -390,8 +390,16 @@ consistente hoje.
 Whisper. O Nano recebe **a mesma janela** que o Whisper (`vad.ouvir`, microfone já sem eco): janelas, horários
 e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
 
-- **Reserva por janela:** Nano vazio com voz no Silero, erro ou laço → Whisper `large-v3-turbo`, carregado só
-  na hora, sem contexto. Sem o Nano (1ª vez sem internet, falha ao carregar), tudo vai ao Whisper, com aviso.
+- **Trecho que o Nano não entende** (vazio com voz firme, erro ou laço), em duas formas
+  (`nano.RESERVA_NAS_JANELAS`):
+  - ligada: o Whisper `large-v3-turbo` ouve só aquele trecho, sem contexto, carregado na hora e solto no fim do
+    lote ou da gravação (`nano.soltar`); o log conta o que ele devolveu, sem o texto;
+  - desligada: o trecho sai marcado como não transcrito (vazio ou erro só com `MARCA_MIN_FIRMES` quadros de voz
+    firme, para um «sim» solto não virar marca).
+  - Vazio com menos de `vad.MIN_FIRMES` quadros firmes não vai a lugar nenhum: nas janelas de sobra de eco o
+    Whisper escreve islandês (gravação de 18/08).
+  - Sem o Nano (1ª vez sem internet, falha ao carregar), o Whisper ouve tudo, com aviso.
+  - Pedaço perdido no meio de uma janela partida ganha a marca no horário dele, não some.
 - **Modelo:** ONNX int8 com revisão e SHA256 fixados, baixado na 1ª vez para `models/cohere-transcribe-2-nano-int8`
   (~490 MB). Só o filtro de áudio (`assets/nano/mel128.npz`) vai no instalador.
 - **Onde roda:** no processador, pelo OpenVINO; «Processar em» só vale para o Whisper.
