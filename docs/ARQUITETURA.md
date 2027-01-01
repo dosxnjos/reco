@@ -391,10 +391,11 @@ Whisper. O Nano recebe **a mesma janela** que o Whisper (`vad.ouvir`, microfone 
 e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
 
 - **Trecho que o Nano não entende** (vazio com voz firme, erro ou laço), em duas formas
-  (`nano.RESERVA_NAS_JANELAS`):
+  (`nano.RESERVA_NAS_JANELAS`, **desligada** desde 01/01: um modelo só):
   - ligada: o Whisper `large-v3-turbo` ouve só aquele trecho, sem contexto, carregado na hora e solto no fim do
     lote ou da gravação (`nano.soltar`); o log conta o que ele devolveu, sem o texto;
-  - desligada: o trecho sai marcado como não transcrito (vazio ou erro só com `MARCA_MIN_FIRMES` quadros de voz
+    Saiu porque, nos 14 trechos da régua, o Whisper não recuperou frase da conversa e trouxe enchimento e islandês;
+  - desligada (o padrão): o trecho sai marcado como não transcrito (vazio ou erro só com `MARCA_MIN_FIRMES` quadros de voz
     firme, para um «sim» solto não virar marca).
   - Vazio com menos de `vad.MIN_FIRMES` quadros firmes não vai a lugar nenhum: nas janelas de sobra de eco o
     Whisper escreve islandês (gravação de 18/08).
@@ -407,8 +408,10 @@ e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
   no app, 36 (e a memória ia a ~5,7 GB contra ~1 GB; na placa Intel o modelo não abre). **Trocar a versão muda o texto:
   rode `tools/comparar_nano.py` antes.**
 - **`--transcribe` (linha de comando) segue o Whisper** mesmo com o Nano escolhido: automações contam com o texto dele.
-- **«Modo de baixo uso»** (`baixo_uso`, desmarcado): na transcrição em lote, prioridade abaixo do normal; no
-  Nano, também `nano.NUCLEOS_BAIXO_USO` núcleos.
+- **«Modo de baixo uso»** (`baixo_uso`, desmarcado): o Nano usa `nano.NUCLEOS_BAIXO_USO` núcleos; no Whisper não
+  muda nada. Baixar a prioridade do processo saiu em 01/01: com o processador cheio atrasava a captura em até 7 s.
+- **Laço do Nano:** além do `_degenerado`, `nano.repete` (oração de 3+ palavras 3 vezes seguidas), escrita depois de
+  ver o caso de 10/08; nos 284 pedaços da régua só pegava laços.
 - Provas: `tools/test_nano.py` (sem modelo) e `tools/comparar_nano.py` (mesmo texto que o `onnx-asr`).
 
 ## Config e persistência

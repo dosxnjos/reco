@@ -17,6 +17,7 @@ Prova sem modelo: `python tools/test_nano.py`.
 """
 import contextlib
 import hashlib
+import re
 import sys
 import threading
 import time
@@ -46,27 +47,10 @@ MAX_TOKENS = 512
 CAMADAS_E_LADOS, KV = 8, 512            # cache do decodificador: 4 camadas × (própria, cruzada)
 ESPERA_NOVA_TENTATIVA_S = 300           # sem internet, o ao vivo não tenta baixar a cada janela
 NUCLEOS_BAIXO_USO = 4                   # «Modo de baixo uso»: o Nano roda no processador (o Whisper, na placa)
-ABAIXO_DO_NORMAL = 0x4000               # classe de prioridade do Windows
-RESERVA_NAS_JANELAS = True              # False: o trecho que o Nano não entende sai marcado, sem Whisper
+RESERVA_NAS_JANELAS = False             # medido em 01/01: nos 14 trechos o Whisper de reserva não recuperou frase da
+                                        # conversa e trouxe enchimento e islandês; o trecho sai marcado (True volta)
 MARCA_MIN_FIRMES = 29                   # quadros de voz firme (~0,9 s) para o vazio virar marca: fala real tem
                                         # 29 ou mais (medida de 29/12, `vad.MIN_FIRMES`); um «sim» solto, menos
-
-
-def _prioridade(classe: int | None = None) -> int:
-    """Lê a classe de prioridade do processo e, se pedida, troca. 0 fora do Windows."""
-    try:
-        import ctypes
-        k = ctypes.windll.kernel32
-        k.GetCurrentProcess.restype = ctypes.c_void_p
-        k.GetPriorityClass.argtypes = [ctypes.c_void_p]
-        k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        eu = k.GetCurrentProcess()
-        antes = k.GetPriorityClass(eu)
-        if classe:
-            k.SetPriorityClass(eu, classe)
-        return antes
-    except (AttributeError, OSError):
-        return 0
 
 
 def soltar(tr) -> None:
@@ -79,15 +63,12 @@ def soltar(tr) -> None:
 
 @contextlib.contextmanager
 def em_lote(tr):
-    """Transcrição em lote com o «Modo de baixo uso» marcado (Nano ou Whisper): prioridade abaixo do normal,
-    devolvida ao fim. Os threads de captura sobem a própria prioridade (`captura.ler_canal`), então gravar
-    durante a transcrição não muda. Ao fim, com ou sem o baixo uso, a reserva é solta."""
-    antes = _prioridade(ABAIXO_DO_NORMAL) if getattr(tr, "baixo_uso", False) else 0
+    """Transcrição em lote: ao fim, a reserva é solta. A prioridade do processo **não** muda, nem no «Modo de
+    baixo uso»: com o processador cheio, «abaixo do normal» atrasou o thread com a prioridade da captura em até
+    7 s (corta o áudio de quem grava enquanto transcreve) e levou 3 min de áudio de 38 s para 4 a 5 min."""
     try:
         yield
     finally:
-        if antes:
-            _prioridade(antes)
         soltar(tr)
 
 
@@ -274,11 +255,19 @@ def abrir(tr, device: str, progresso, dados: Path, tf):
     return tr._pipe
 
 
+def repete(texto: str) -> bool:
+    """A mesma oração de 3 palavras ou mais, 3 vezes seguidas: o Nano faz isso em sobra de eco, num texto longo o
+    bastante para passar pelo `_degenerado` (gravação de 10/08, parágrafo inteiro inventado)."""
+    w = re.findall(r"\w+", texto.lower())
+    return any(w[i:i + n] == w[i + n:i + 2 * n] == w[i + 2 * n:i + 3 * n]
+               for n in range(3, len(w) // 3 + 1) for i in range(len(w) - 3 * n + 1))
+
+
 def _motivo(tr, texto: str | None, lingua: str) -> str | None:
     """Por que o texto do Nano não serve: "erro", "laco", "vazio" (ou só outra escrita); None = serve."""
     if texto is None:
         return "erro"
-    if tr._degenerado(texto):
+    if tr._degenerado(texto) or repete(texto):
         return "laco"
     return None if na_escrita(texto, lingua).strip() else "vazio"
 

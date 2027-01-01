@@ -35,7 +35,7 @@ from antiloop import sem_eco, texto_corrido      # tira o eco entre janelas, fal
 from captura import CAP_BUFFER_S, TravaEscrita, ler_canal   # buffer de 1 s, dreno e trava do MP3 (#17)
 from aec_guarda import sem_piora                 # régua local da rede do cancel_echo (#21, E4b)
 import vad                                        # corte por volume e o que o Silero diz de cada janela
-import nano                                       # Cohere Nano como transcritor, com o Whisper de reserva
+import nano                                       # Cohere Nano como transcritor (0.3.5)
 from sistema import idioma_do_sistema as _system_lang
 from vad import agrupar_segmentos, segmentar_por_vad
 

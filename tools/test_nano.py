@@ -277,18 +277,25 @@ def escolha_e_audio() -> None:
     checa(nano.decodificar(None, Vocab(), seno(0.05), "pt") == "", "menos de 100 ms: vazio, sem chamar o modelo")
 
 
-def prioridade() -> None:
+def baixo_uso() -> None:
     tr = reco.OVTranscriber()
-    antes = nano._prioridade()
-    for cfg, baixa in (({"transcritor": "nano"}, False), ({}, False), ({"baixo_uso": False}, False),
-                       ({"transcritor": "nano", "baixo_uso": True}, True), ({"baixo_uso": True}, True)):
+    for cfg, marcado in (({}, False), ({"baixo_uso": False}, False), ({"transcritor": "nano", "baixo_uso": True}, True)):
         nano.aplicar(tr, cfg)
         with nano.em_lote(tr):
-            dentro = nano._prioridade()
-        esperado = (nano.ABAIXO_DO_NORMAL if baixa else antes) if antes else 0
-        checa(dentro == esperado and nano._prioridade() == antes,
-              f"prioridade em {cfg}: {'abaixo do normal' if baixa else 'a de sempre'}, devolvida", f"{antes} {dentro}")
+            checa(tr.baixo_uso is marcado, f"baixo uso em {cfg}: {marcado}")
     checa(reco._CFG_DEFAULTS["baixo_uso"] is False, "o baixo uso nasce desmarcado")
+
+
+def repeticao() -> None:
+    laco = "eu quero fazer " + "se você está entendendo, " * 3
+    checa(nano.repete(laco), "oração repetida 3 vezes é laço")
+    for fala in ("Não, não vale, não vale, não vale, não vale.", "Doido pra te comer, meu Deus. Doido pra te comer, meu Deus.",
+                 "Sim.", "", "um dois três quatro um dois três quatro"):
+        checa(not nano.repete(fala), f"fala de verdade não é laço: {fala!r}")
+    w = Whisper()
+    n = pronto(Runtime(laco), w)
+    falas, _ = ouvir(n, VOZ)
+    checa(n.contas["reservas"] == 1, "a repetição vai pelo caminho do laço", str(falas))
 
 
 def ao_vivo() -> None:
@@ -374,7 +381,9 @@ def solta_a_reserva() -> None:
 
 if __name__ == "__main__":
     reco.LANG = "pt"
-    for prova in (janelas, longa, no_canal, download_e_troca, download_conferido, escolha_e_audio, prioridade,
+    checa(nano.RESERVA_NAS_JANELAS is False, "padrão: um modelo só; o trecho não entendido sai marcado")
+    nano.RESERVA_NAS_JANELAS = True             # as provas abaixo cobrem a forma com o Whisper de reserva
+    for prova in (janelas, longa, no_canal, download_e_troca, download_conferido, escolha_e_audio, baixo_uso, repeticao,
                   ao_vivo, duas_formas, solta_a_reserva):
         prova()
     print(f"cohere nano: falhas {len(FALHAS)}")
