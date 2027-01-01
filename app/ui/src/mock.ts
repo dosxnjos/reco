@@ -42,7 +42,7 @@ class MotorFalso {
   trabalho: { id: string; cancelar: () => void } | null = null;
   itens = itensFalsos();
   config: Args = { language: "pt", output_dir: null, nota_dir: null, mic_device: "auto:console", sys_device: "auto:console",
-    mic_gain: 1, sys_gain: 1, live: false, device: "AUTO" };
+    mic_gain: 1, sys_gain: 1, live: false, device: "AUTO", transcritor: "whisper", baixo_uso: false };
   private relogios: number[] = [];
   private seq = 0;
   constructor(private ctl: ControleMock, private emitir: (e: EngineEvent) => void) {}

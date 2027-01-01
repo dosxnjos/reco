@@ -66,6 +66,8 @@ export async function acaoOpcoes(app: App, acao: string, el: HTMLElement): Promi
     "op-pasta": () => escolherPasta(app, "output_dir"),
     "op-nota": () => escolherPasta(app, "nota_dir"),
     processar: async () => { aplicarConfig(app, await gravarConfig(app, { device: el.dataset.valor })); app.desenhar(); },
+    modelo: async () => { aplicarConfig(app, await gravarConfig(app, { transcritor: el.dataset.valor })); app.desenhar(); },
+    "baixo-uso": async () => { aplicarConfig(app, await gravarConfig(app, { baixo_uso: !v.o.baixoUso })); app.desenhar(); },
     "ao-vivo": async () => { aplicarConfig(app, await gravarConfig(app, { live: !v.o.aoVivo })); app.desenhar(); },
     atalho: () => atalho(app),
     autostart: async () => { v.o.autostart = await app.be.definirAutostart(!v.o.autostart); app.desenhar(); },

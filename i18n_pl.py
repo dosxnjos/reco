@@ -116,6 +116,9 @@ TR_PL: dict = {
     "Sem internet — usando o modelo '{size}' embutido.":
         "Brak internetu — używany jest wbudowany model '{size}'.",
     "Preparando modelo no {dev}…": "Przygotowywanie modelu na {dev}…",
+    "Baixando o Cohere Nano (primeira vez, {mb} MB)…": "Pobieranie Cohere Nano (pierwszy raz, {mb} MB)…",
+    "Preparando o Cohere Nano…": "Przygotowywanie Cohere Nano…",
+    "Cohere Nano indisponível — usando o Whisper turbo.": "Cohere Nano niedostępny — używany jest Whisper turbo.",
     "Carregando áudio…": "Wczytywanie audio…",
     "Atualizando modelo…": "Aktualizowanie modelu…",
     "Modelo atualizado.": "Model zaktualizowany.",

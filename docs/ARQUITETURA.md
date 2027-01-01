@@ -384,6 +384,39 @@ glifo — `Treeview.heading()` aceita `image=`, mas trocar só o cabeçalho
 sem poder trocar as células abaixo dele criava uma mistura pior que a
 consistente hoje.
 
+## Cohere Nano e a reserva Whisper (0.3.5)
+
+`nano.py`. Opções → «Modelo»: `transcritor` = `whisper` (padrão) ou `nano`; `model` segue sendo o tamanho do
+Whisper. O Nano recebe **a mesma janela** que o Whisper (`vad.ouvir`, microfone já sem eco): janelas, horários
+e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
+
+- **Trecho que o Nano não entende** (vazio com voz firme, erro ou laço), em duas formas
+  (`nano.RESERVA_NAS_JANELAS`, **desligada** desde 01/01: um modelo só):
+  - ligada: o Whisper `large-v3-turbo` ouve só aquele trecho, sem contexto, carregado na hora e solto no fim do
+    lote ou da gravação (`nano.soltar`); o log conta o que ele devolveu, sem o texto;
+    Saiu porque, nos 14 trechos da régua, o Whisper não recuperou frase da conversa e trouxe enchimento e islandês;
+  - desligada (o padrão): o trecho sai marcado como não transcrito (vazio só com `MARCA_MIN_FIRMES` quadros de voz
+    firme, para um «sim» solto não virar marca).
+  - Vazio com menos de `vad.MIN_FIRMES` quadros firmes não vai a lugar nenhum: nas janelas de sobra de eco o
+    Whisper escreve islandês (gravação de 18/08).
+  - Sem o Nano (1ª vez sem internet, falha ao carregar), o Whisper ouve tudo, com aviso.
+  - Pedaço perdido no meio de uma janela partida ganha a marca no horário dele, não some.
+- **Modelo:** ONNX int8 com revisão e SHA256 fixados, baixado na 1ª vez para `models/cohere-transcribe-2-nano-int8`
+  (~490 MB). Só o filtro de áudio (`assets/nano/mel128.npz`) vai no instalador.
+- **Onde roda:** no processador, pelo `onnxruntime` (fixo em 1.32.0); «Processar em» só vale para o Whisper. Com a 1.32.0
+  os 284 trechos da régua saem iguais aos do `onnx-asr`; com a 1.27.0, 31 saíam diferentes, e pelo OpenVINO, que já ia
+  no app, 36 (e a memória ia a ~5,7 GB contra ~1 GB; na placa Intel o modelo não abre). **Trocar a versão muda o texto:
+  rode `tools/comparar_nano.py` antes.**
+- **`--transcribe` (linha de comando) segue o Whisper** mesmo com o Nano escolhido: automações contam com o texto dele.
+- **«Modo de baixo uso»** (`baixo_uso`, desmarcado): o Nano usa `nano.NUCLEOS_BAIXO_USO` núcleos; no Whisper não
+  muda nada. Baixar a prioridade do processo saiu em 01/01: com o processador cheio atrasava a captura em até 7 s.
+- **Laço do Nano:** além do `_degenerado`, `nano.repete` (oração de 4+ palavras 3 vezes seguidas), escrita depois de
+  ver o caso de 10/08; nos 284 pedaços da régua só pegava laços. Com 3 palavras não conta:
+  é fala comum, e a marca apaga o trecho inteiro.
+- **Erro do Nano num trecho** vai ao Whisper mesmo com a reserva desligada (com menos de `vad.MIN_FIRMES` quadros de
+  voz, nada). Se o Whisper também não abrir, a transcrição falha: assim o áudio não é excluído.
+- Provas: `tools/test_nano.py` (sem modelo) e `tools/comparar_nano.py` (mesmo texto que o `onnx-asr`).
+
 ## Config e persistência
 
 `~/.reco_config.json` via `load_config`/`save_config` (escrita atômica). Defaults

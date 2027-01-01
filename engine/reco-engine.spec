@@ -17,7 +17,7 @@ RAIZ = os.path.dirname(ENGINE)
 
 datas, binaries, hiddenimports = [], [], []
 for pkg in ("soundcard", "openvino", "openvino_genai", "openvino_tokenizers",
-            "av", "huggingface_hub"):
+            "av", "huggingface_hub", "onnxruntime"):
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hiddenimports += h
 
@@ -27,13 +27,15 @@ datas += collect_data_files("openvino", includes=["libs/cache.json"])
 # Silero VAD (vad.py): modelo de 1,2 MB que julga a voz de cada janela; sem ele o texto sai sem filtro.
 # O `engine/build.py` confere pelo --selftest que ele carrega no motor congelado.
 datas += [(os.path.join(RAIZ, "assets", "vad"), "assets/vad")]
+# Cohere Nano (nano.py): só o filtro de áudio (3 KB); o modelo baixa na primeira vez, se o usuário o escolher.
+datas += [(os.path.join(RAIZ, "assets", "nano"), "assets/nano")]
 
 hiddenimports += [
-    "reco", "tray", "i18n_pl", "i18n_prompts", "antiloop", "captura", "aec_guarda", "vad",
+    "reco", "tray", "i18n_pl", "i18n_prompts", "antiloop", "captura", "aec_guarda", "vad", "nano", "sistema",
     "reco_engine", "reco_engine.server", "reco_engine.cli",
     "soundcard", "cffi", "_cffi_backend",
     "scipy.signal", "scipy.io",
-    "openvino", "openvino_genai", "openvino_tokenizers",
+    "openvino", "openvino_genai", "openvino_tokenizers", "onnxruntime",
     "huggingface_hub", "requests", "tqdm", "filelock", "fsspec",
     "packaging", "yaml",
     "PIL.Image", "PIL.ImageTk", "PIL._tkinter_finder",
@@ -50,7 +52,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         "pyarrow", "duckdb",
-        "faster_whisper", "ctranslate2", "tokenizers", "onnxruntime",
+        "faster_whisper", "ctranslate2", "tokenizers",
         "matplotlib", "cv2", "pandas", "IPython",
         "PyQt5", "PyQt6", "wx",
     ],

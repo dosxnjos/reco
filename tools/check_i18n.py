@@ -16,7 +16,7 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8")
 
 RAIZ = Path(__file__).resolve().parent.parent
-ARQUIVOS = [RAIZ / "reco.py", RAIZ / "tray.py"]
+ARQUIVOS = [RAIZ / "reco.py", RAIZ / "tray.py", RAIZ / "nano.py"]
 
 
 def _lit(no) -> str | None:

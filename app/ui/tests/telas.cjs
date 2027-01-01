@@ -123,6 +123,13 @@ async function opcoes(page) {
   await page.click('[data-acao=processar][data-valor=GPU]');
   await page.waitForTimeout(100);
   p.conferir('Opções: Processar em GPU → config.set device', (await cfg('device')) === 'GPU' && await page.$eval('[data-valor=GPU]', (b) => b.getAttribute('aria-pressed') === 'true'));
+  await page.click('[data-acao=modelo][data-valor=nano]');
+  await page.waitForTimeout(100);
+  p.conferir('Opções: Modelo → config.set transcritor', (await cfg('transcritor')) === 'nano' && await page.$eval('[data-acao=modelo][data-valor=nano]', (b) => b.getAttribute('aria-pressed') === 'true'));
+  p.conferir('Opções: baixo uso nasce desmarcado, mesmo sem a chave no config', await page.$eval('[data-ref=baixo-uso]', (b) => b.getAttribute('aria-checked') === 'false'));
+  await clicar(page, 'baixo-uso');
+  await page.waitForTimeout(100);
+  p.conferir('Opções: Modo de baixo uso → config.set baixo_uso', (await cfg('baixo_uso')) === true && await page.$eval('[data-ref=baixo-uso]', (b) => b.getAttribute('aria-checked') === 'true'));
   await clicar(page, 'ao-vivo');
   await page.waitForTimeout(100);
   p.conferir('Opções: Texto ao vivo → config.set live', (await cfg('live')) === true && await page.$eval('[data-ref=ao-vivo]', (b) => b.getAttribute('aria-checked') === 'true'));

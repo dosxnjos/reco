@@ -18,7 +18,7 @@ export function vistaInicial(): Vista {
     b: { itens: [], sel: null, busca: "", pasta: "", trPath: null, trPct: null, resumoPath: null, erro: "" },
     a: { origem: null, tarefa: "transcrever", pct: null, falta: "", saida: "", saidaPath: "", erroTitulo: "", erroNota: "", erroLinha: "" },
     o: {
-      mics: [], siss: [], selMic: "auto:console", selSis: "auto:console", pasta: "", notaDir: "", processar: "AUTO",
+      mics: [], siss: [], selMic: "auto:console", selSis: "auto:console", pasta: "", notaDir: "", processar: "AUTO", transcritor: "whisper", baixoUso: false,
       aoVivo: false, atalho: false, atalhoOcupado: false, autostart: false, versaoApp: "", versaoMotor: "…", padraoSis: "",
     },
   };

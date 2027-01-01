@@ -313,6 +313,18 @@ def drenar_cauda(r, guarda, sr=48000):
     return lidos
 
 
+def priorizar_captura():
+    """O thread que lê o microfone passa na frente dos outros (THREAD_PRIORITY_HIGHEST)."""
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.GetCurrentThread.restype = ctypes.c_void_p
+        k.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        k.SetThreadPriority(k.GetCurrentThread(), 2)
+    except (AttributeError, OSError):
+        pass
+
+
 def ler_canal(r, numframes, parar, pausa, chunks, lock, nivel, media=False, sr=48000):
     """Laço de um thread de captura: lê blocos de `numframes` até `parar`, guarda em
     `chunks` (sob `lock`) e chama `nivel(rms)`; em pausa lê e descarta (o buffer não
@@ -326,6 +338,7 @@ def ler_canal(r, numframes, parar, pausa, chunks, lock, nivel, media=False, sr=4
         if arr.size:
             nivel(float(np.sqrt(np.mean(arr ** 2))))
 
+    priorizar_captura()
     if not parar.is_set():      # A3: devolvido no close/discard do arquivo; leitor que abre o dispositivo
         gil_curto()             # depois do Parar (dispositivo lento) sairia do laço sem ninguém para devolver
     if hasattr(r, "deviceperiod") and hasattr(r, "_capture_available_frames"):

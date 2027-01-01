@@ -39,7 +39,7 @@ def make_live(core, reco, cfg: dict) -> tuple:
         core.live_active = True
         core.live_gen += 1
     # modelo e device do config, como o App faz no __init__ (reco.py:2881-2882)
-    tr.set_model(cfg.get("model", reco._CFG_DEFAULTS["model"]))
+    reco.nano.aplicar(tr, cfg)
     tr.set_device(cfg.get("device", "AUTO"))
     me = reco._spk_me()
 
@@ -83,6 +83,7 @@ def _to_idle(core, forget: bool = False) -> None:
 
 
 def _save(core, rid, reco, path: Path) -> dict:
+    core.soltar_reserva(reco)
     _to_idle(core)
     return {"path": str(path)}
 
@@ -94,6 +95,7 @@ def _delete(core, rid, reco, path: Path) -> dict:
         raise EngineError("refused", f"não foi possível excluir: {short(e)}") from e
     if not ok:
         raise EngineError("refused", "não foi possível excluir")
+    core.soltar_reserva(reco)
     _to_idle(core, forget=True)
     return {"path": str(path), "deleted": True}
 
