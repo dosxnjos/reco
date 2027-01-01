@@ -61,7 +61,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         # we don't use these transcription stacks (OpenVINO replaces them)
-        'faster_whisper', 'ctranslate2', 'tokenizers', 'onnxruntime',
+        'faster_whisper', 'ctranslate2', 'tokenizers',
         # heavy libs we don't use
         'matplotlib', 'cv2', 'pandas', 'IPython',
         'PyQt5', 'PyQt6', 'wx',

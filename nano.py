@@ -200,41 +200,14 @@ def decodificar(runtime, vocab: Vocabulario, audio: "np.ndarray", lingua: str, c
     return vocab.texto(saida)
 
 
-# ── Runtime (o único pedaço que sabe de OpenVINO) ─────────────────────────────
-class RuntimeOpenVINO:
-    """Os dois grafos ONNX int8 no OpenVINO, na CPU. Trocar de runtime é trocar esta classe."""
-
-    APARELHO = "CPU"                    # a medição testa "GPU"; o app fica na CPU
-
-    def __init__(self, pasta: Path, cache: Path, nucleos: int = 0):
-        """`nucleos` 0 = sem limite (o padrão do OpenVINO)."""
-        import openvino as ov
-        core = ov.Core()
-        conf = {"INFERENCE_PRECISION_HINT": "f32", "CACHE_DIR": str(cache)}
-        if nucleos:
-            conf["INFERENCE_NUM_THREADS"] = nucleos
-        enc = core.read_model(str(pasta / "encoder-model.int8.onnx"))
-        # os alinhamentos (horário por palavra) não são usados: fora do grafo, para não serem calculados
-        saidas = [enc.output("encoder_embeddings"), enc.output("encoder_mask")]
-        enc = ov.Model(saidas, enc.get_parameters(), "encoder")
-        self._enc = core.compile_model(enc, self.APARELHO, conf).create_infer_request()
-        self._dec = core.compile_model(str(pasta / "decoder-model.int8.onnx"), self.APARELHO, conf).create_infer_request()
-
-    def codificar(self, feats: "np.ndarray", n: "np.ndarray") -> tuple:
-        r = self._enc.infer({"audio_signal": feats, "length": n})
-        return np.array(r[0]), np.array(r[1])
-
-    def passo(self, ids, emb, mascara, memoria) -> tuple:
-        r = self._dec.infer({"input_ids": ids, "encoder_embeddings": emb, "encoder_mask": mascara,
-                             "decoder_mems": memoria})
-        return np.array(r[0]), np.array(r[1])
-
-
+# ── Runtime (o único pedaço que sabe de onnxruntime) ──────────────────────────
 class RuntimeOnnx:
-    """Os mesmos grafos no `onnxruntime`, que é o que o `onnx-asr` usa. Só entra se o texto do OpenVINO diferir
-    do dele (`tools/comparar_nano.py`); aí `RUNTIME` aponta para cá e o `.spec` deixa de excluir o pacote."""
+    """Os dois grafos ONNX int8 no `onnxruntime`, na CPU: é o que o `onnx-asr` usa, o da escuta às cegas. Pelo
+    OpenVINO, que já vai no app, o texto divergiu (36 de 284 trechos em 01/01; os mesmos grafos aqui igualaram 17
+    deles) e o processo foi a ~5,7 GB contra ~1 GB."""
 
-    def __init__(self, pasta: Path, cache: Path, nucleos: int = 0):
+    def __init__(self, pasta: Path, nucleos: int = 0):
+        """`nucleos` 0 = sem limite (o padrão do onnxruntime)."""
         import onnxruntime
         opcoes = onnxruntime.SessionOptions()
         if nucleos:
@@ -244,14 +217,12 @@ class RuntimeOnnx:
             for n in ("encoder", "decoder"))
 
     def codificar(self, feats: "np.ndarray", n: "np.ndarray") -> tuple:
+        # os alinhamentos (horário por palavra) não são usados: não são pedidos
         return tuple(self._enc.run(["encoder_embeddings", "encoder_mask"], {"audio_signal": feats, "length": n}))
 
     def passo(self, ids, emb, mascara, memoria) -> tuple:
         return tuple(self._dec.run(None, {"input_ids": ids, "encoder_embeddings": emb, "encoder_mask": mascara,
                                           "decoder_mems": memoria})[:2])
-
-
-RUNTIME = RuntimeOpenVINO
 
 
 # ── O que fazer com o trecho que o Nano não entendeu ──────────────────────────
@@ -292,7 +263,7 @@ def abrir(tr, device: str, progresso, dados: Path, tf):
     carregar): devolve o próprio Whisper turbo, com o contexto de sempre, e tenta o Nano de novo depois."""
     nucleos = NUCLEOS_BAIXO_USO if getattr(tr, "baixo_uso", False) else 0
     if tr.nano is None or (tr.nano.device, tr.nano.nucleos) != (device, nucleos):
-        novo = Nano(dados / "models" / PASTA, dados / "ovcache",
+        novo = Nano(dados / "models" / PASTA,
                     lambda: tr._abrir_whisper(RESERVA, device, novo.progresso), nucleos=nucleos)
         tr.nano, novo.device = novo, device
     tr.nano.progresso = progresso          # quem avisar se a reserva precisar baixar ou compilar
@@ -316,10 +287,10 @@ def _motivo(tr, texto: str | None, lingua: str) -> str | None:
 class Nano:
     """Faz o papel do pipeline: o `vad.ouvir` entrega cada janela a `ouvir`."""
 
-    def __init__(self, pasta: Path, cache: Path, abrir_reserva, runtime=None, nucleos: int = 0):
+    def __init__(self, pasta: Path, abrir_reserva, runtime=None, nucleos: int = 0):
         """`abrir_reserva()` → o WhisperPipeline do turbo (chamado só quando uma janela precisa)."""
-        self.pasta, self.cache, self.nucleos = pasta, cache, nucleos
-        self._abrir_runtime, self._abrir_reserva = runtime or RUNTIME, abrir_reserva
+        self.pasta, self.nucleos = pasta, nucleos
+        self._abrir_runtime, self._abrir_reserva = runtime or RuntimeOnnx, abrir_reserva
         self._runtime = self._vocab = self._reserva = None
         self._falhou_em = None
         self._trava, self._trava_reserva, self._trava_infer = threading.Lock(), threading.Lock(), threading.Lock()
@@ -351,9 +322,8 @@ class Nano:
                     baixar(self.pasta)
                 if progresso:
                     progresso(tf("Preparando o Cohere Nano…"))
-                self.cache.mkdir(parents=True, exist_ok=True)
                 self._vocab = Vocabulario(self.pasta)
-                self._runtime = self._abrir_runtime(self.pasta, self.cache, self.nucleos)
+                self._runtime = self._abrir_runtime(self.pasta, self.nucleos)
                 return True
             except Exception as e:
                 print(f"[nano] indisponível: {type(e).__name__}: {e}")

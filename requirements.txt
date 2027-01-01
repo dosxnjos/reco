@@ -15,6 +15,7 @@ huggingface_hub  # downloads the model on first use
 openvino; platform_system != "Darwin"
 openvino-genai; platform_system != "Darwin"
 openvino-tokenizers; platform_system != "Darwin"
+onnxruntime==1.27.0; platform_system != "Darwin"   # Cohere Nano (nano.py)
 
 # macOS Apple Silicon — MLX (Apple GPU)
 mlx-whisper; platform_system == "Darwin" and platform_machine == "arm64"

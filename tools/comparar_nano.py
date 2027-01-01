@@ -1,4 +1,4 @@
-"""O Nano do app (`nano.py`, OpenVINO) dá o mesmo texto que o `onnx-asr`? Compara pedaço a pedaço.
+"""O Nano do app (`nano.py`, `onnxruntime`) dá o mesmo texto que o `onnx-asr`? Compara pedaço a pedaço.
 
 A pasta de entrada tem `indice.json` (lista de {gravacao, quem, ini, parte, dur, wav}), os WAV mono de 16 kHz e um
 `<gravacao>.nano.txt` por gravação, com uma linha `[mm:ss] quem (N s): texto` por pedaço, na ordem de (ini, parte),
@@ -12,7 +12,6 @@ import argparse
 import json
 import re
 import sys
-import tempfile
 import time
 import wave
 from pathlib import Path
@@ -53,7 +52,7 @@ def main() -> int:
     ap.add_argument("--mostrar", action="store_true", help="mostra os dois textos de cada diferença")
     a = ap.parse_args()
     vocab = nano.Vocabulario(a.modelo)
-    runtime = nano.RuntimeOpenVINO(a.modelo, Path(tempfile.gettempdir()) / "reco-comparar-nano", a.nucleos)
+    runtime = nano.RuntimeOnnx(a.modelo, a.nucleos)
     total = diferentes = 0
     t0 = time.monotonic()
     for wav, esperado in referencias(a.pasta):

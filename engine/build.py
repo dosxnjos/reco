@@ -116,14 +116,18 @@ def smoke(cmd: list, runs: int = 3) -> bool:
 
 
 def silero_no_motor(exe: Path) -> bool:
-    """O detector de voz liga dentro do motor congelado? Sem ele o app transcreve sem filtro e sem erro na tela."""
+    """O detector de voz e o Nano ligam dentro do motor congelado? Sem eles o app transcreve sem filtro, ou cai
+    sempre no Whisper, sem erro na tela."""
     saida = Path(tempfile.gettempdir()) / "reco_selftest.txt"
     saida.unlink(missing_ok=True)                   # nunca julgar o resultado de um build antigo
     subprocess.run([str(exe), "--selftest"], timeout=300, check=False, capture_output=True)
     linhas = saida.read_text(encoding="utf-8").splitlines() if saida.exists() else []
-    linha = next((ln for ln in linhas if ln.startswith("silero=")), "silero=sem resposta")
-    print(linha.encode("ascii", "replace").decode())
-    return linha == "silero=ok"
+    ok = True
+    for chave in ("silero", "nano"):
+        linha = next((ln for ln in linhas if ln.startswith(chave + "=")), f"{chave}=sem resposta")
+        print(linha.encode("ascii", "replace").decode())
+        ok = ok and linha == chave + "=ok"
+    return ok
 
 
 if __name__ == "__main__":
@@ -137,5 +141,5 @@ if __name__ == "__main__":
     if ok and not a.motor:                          # o motor falso não tem --selftest
         ok = silero_no_motor(EXE)
     if not ok:
-        print("SMOKE REPROVADO: hello, ready sem erro, devices.list, shutdown e silero=ok precisam passar")
+        print("SMOKE REPROVADO: hello, ready sem erro, devices.list, shutdown, silero=ok e nano=ok precisam passar")
     sys.exit(0 if ok else 1)

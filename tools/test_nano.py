@@ -92,7 +92,7 @@ def pronto(runtime, whisper=None, abrir=None) -> nano.Nano:
             raise abrir
         return whisper
 
-    n = nano.Nano(Path("."), Path("."), abrir_reserva)
+    n = nano.Nano(Path("."), abrir_reserva)
     n._runtime, n._vocab, n.contas = runtime, Vocab(), contas
     return n
 
@@ -221,7 +221,7 @@ def download_e_troca() -> None:
         nano.presente = lambda pasta: True
         original_vocab, nano.Vocabulario = nano.Vocabulario, (lambda pasta: Vocab())
         original_rt = nano.Nano.__init__.__defaults__
-        nano.Nano.__init__.__defaults__ = (lambda pasta, cache, nucleos: Runtime("oi"), 0)
+        nano.Nano.__init__.__defaults__ = (lambda pasta, nucleos: Runtime("oi"), 0)
         try:
             pipe = tr._pipeline(avisos.append)
             checa(isinstance(pipe, nano.Nano) and tr._key == (nano.MODELO, "CPU") and tr._pipeline(None) is pipe,

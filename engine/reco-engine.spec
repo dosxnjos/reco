@@ -17,7 +17,7 @@ RAIZ = os.path.dirname(ENGINE)
 
 datas, binaries, hiddenimports = [], [], []
 for pkg in ("soundcard", "openvino", "openvino_genai", "openvino_tokenizers",
-            "av", "huggingface_hub"):
+            "av", "huggingface_hub", "onnxruntime"):
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hiddenimports += h
 
@@ -35,7 +35,7 @@ hiddenimports += [
     "reco_engine", "reco_engine.server", "reco_engine.cli",
     "soundcard", "cffi", "_cffi_backend",
     "scipy.signal", "scipy.io",
-    "openvino", "openvino_genai", "openvino_tokenizers",
+    "openvino", "openvino_genai", "openvino_tokenizers", "onnxruntime",
     "huggingface_hub", "requests", "tqdm", "filelock", "fsspec",
     "packaging", "yaml",
     "PIL.Image", "PIL.ImageTk", "PIL._tkinter_finder",
@@ -52,7 +52,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         "pyarrow", "duckdb",
-        "faster_whisper", "ctranslate2", "tokenizers", "onnxruntime",
+        "faster_whisper", "ctranslate2", "tokenizers",
         "matplotlib", "cv2", "pandas", "IPython",
         "PyQt5", "PyQt6", "wx",
     ],

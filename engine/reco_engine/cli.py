@@ -32,8 +32,9 @@ def _silero(reco) -> str:
 
 
 def _nano(reco) -> str:
-    """"ok" se o filtro de áudio do Nano vai no pacote; o modelo em si baixa depois, não vem no instalador."""
+    """"ok" se o filtro de áudio e o `onnxruntime` vão no pacote; o modelo baixa depois, não vem no instalador."""
     try:
+        import onnxruntime  # noqa: F401
         feats, _ = reco.nano.caracteristicas(reco.np.zeros(8000, reco.np.float32))
         return "ok" if feats.shape[1] == 128 else f"falhou: forma {feats.shape}"
     except Exception as e:  # noqa: BLE001
@@ -51,7 +52,7 @@ def selftest(reco) -> int:
         f"ov_devices={devs}",
         f"resolved(AUTO)={reco.resolve_device('AUTO') if has_ov else 'n/a'}",
         f"transcription_available={(has_ov or has_mlx) and reco.HAS_AV}",
-        f"silero={_silero(reco) if has_ov else 'n/a'}",     # `engine/build.py` reprova o motor sem ele
+        f"silero={_silero(reco) if has_ov else 'n/a'}",     # `engine/build.py` reprova o motor sem ele e sem `nano=ok`
         f"nano={_nano(reco) if has_ov else 'n/a'}",
     ]
     Path(tempfile.gettempdir(), "reco_selftest.txt").write_text(
