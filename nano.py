@@ -208,7 +208,7 @@ class RuntimeOnnx:
 
 # ── O que fazer com o trecho que o Nano não entendeu ──────────────────────────
 def vira_marca(motivo: str, p) -> bool:
-    """Sem Whisper: o trecho sai marcado? Laço com voz, sim; vazio ou erro, só com voz bastante. Sem Silero,
+    """Sem Whisper: o trecho sai marcado? Laço com voz, sim; vazio, só com voz bastante. Sem Silero,
     sim (não dá para saber). Quem chama já descartou o que não tem voz nenhuma."""
     if p is None:
         return True
@@ -258,7 +258,7 @@ def abrir(tr, device: str, progresso, dados: Path, tf):
 def repete(texto: str) -> bool:
     """A mesma oração de 4 palavras ou mais, 3 vezes seguidas: o Nano faz isso em sobra de eco, num texto longo o
     bastante para passar pelo `_degenerado` (gravação de 10/08, parágrafo inteiro inventado). Com 3 palavras é
-    fala comum («eu não sei, eu não sei, eu não sei») e marcar apagaria o trecho inteiro."""
+    fala comum (três ou mais vezes a mesma frase curta) e marcar apagaria o trecho inteiro."""
     w = re.findall(r"\w+", texto.lower())
     return any(w[i:i + n] == w[i + n:i + 2 * n] == w[i + 2 * n:i + 3 * n]
                for n in range(4, len(w) // 3 + 1) for i in range(len(w) - 3 * n + 1))
@@ -387,21 +387,23 @@ class Nano:
         nota["firmes"] = None if p is None else vad.firmes(p)
         if p is not None and not vad.ha_voz(p):
             return [], []                       # ruído: nada a recuperar
-        if nota["motivo"] == "vazio" and p is not None and nota["firmes"] < vad.MIN_FIRMES:
+        if nota["motivo"] != "laco" and p is not None and nota["firmes"] < vad.MIN_FIRMES:
             return [], []   # sobra de eco ou estalo: aí o Whisper só inventa (islandês na gravação de 18/08)
         nota["marca"] = vira_marca(nota["motivo"], p)
         # erro não é trecho difícil, é o Nano quebrado (falta de memória, por exemplo): o Whisper ouve, para não
         # entregar um texto só de marcas como se fosse a transcrição
         if not RESERVA_NAS_JANELAS and nota["motivo"] != "erro":
             return (None, None) if nota["marca"] else ([], [])
-        falas, contexto = self._pela_reserva(tr, cfg, pedaco)
+        falas, contexto = self._pela_reserva(tr, cfg, pedaco, nota["motivo"] == "erro")
         nota["reserva"], nota["contexto"] = classificar(falas, contexto, cfg), contexto
         self.devolvido[nota["reserva"]] += 1
         print(f"[nano] reserva ({nota['motivo']}, {nota['firmes']} quadros de voz firme): {nota['reserva']}")
         return falas, contexto
 
-    def _pela_reserva(self, tr, cfg, pedaco: "np.ndarray") -> tuple:
-        """A janela no Whisper turbo, sem contexto, pelo caminho de sempre (laço, enchimento)."""
+    def _pela_reserva(self, tr, cfg, pedaco: "np.ndarray", erro: bool) -> tuple:
+        """A janela no Whisper turbo, sem contexto, pelo caminho de sempre (laço, enchimento). Com o Nano em erro e o
+        Whisper indisponível, a falha sobe: um texto só de marcas passaria por transcrição feita e o áudio seria
+        excluído no «transcrever e excluir»."""
         try:
             pipe = self.reserva()
             do_whisper = pipe.get_generation_config()
@@ -412,4 +414,6 @@ class Nano:
             return vad.ouvir(tr, pipe, do_whisper, pedaco)
         except Exception as e:
             print(f"[nano] reserva indisponível: {type(e).__name__}: {e}")
+            if erro:
+                raise
             return None, None

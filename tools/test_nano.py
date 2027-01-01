@@ -287,11 +287,11 @@ def baixo_uso() -> None:
 
 
 def repeticao() -> None:
-    laco = "eu quero fazer " + "se você está entendendo, " * 3
+    laco = "vamos começar " + "pela lista de preços novos, " * 3
     checa(nano.repete(laco), "oração repetida 3 vezes é laço")
-    for fala in ("Não, não vale, não vale, não vale, não vale.", "Doido pra te comer, meu Deus. Doido pra te comer, meu Deus.",
+    for fala in ("Hoje não, hoje não, hoje não, hoje não.", "A loja abre às dez da manhã. A loja abre às dez da manhã.",
                  "Sim.", "", "um dois três quatro um dois três quatro",
-                 "Pode deixar comigo, pode deixar comigo, pode deixar comigo.", "Eu não sei, eu não sei, eu não sei."):
+                 "Pode deixar comigo, pode deixar comigo, pode deixar comigo.", "Vou ver isso, vou ver isso, vou ver isso."):
         checa(not nano.repete(fala), f"fala de verdade não é laço: {fala!r}")
     w = Whisper()
     n = pronto(Runtime(laco), w)
@@ -305,6 +305,12 @@ def repeticao() -> None:
         n = pronto(Runtime(RuntimeError("quebrou")), Whisper())
         falas, _ = ouvir(n, VOZ)
         checa(falas == [(0.0, "o whisper ouviu")], "no padrão, erro do Nano ainda vai ao Whisper", str(falas))
+        n = pronto(Runtime(RuntimeError("quebrou")), abrir=OSError("sem memória"))
+        try:
+            falas, _ = ouvir(n, VOZ)
+            checa(False, "Nano em erro e Whisper sem abrir: a falha sobe", str(falas))
+        except OSError:
+            checa(True, "Nano em erro e Whisper sem abrir: a falha sobe")
     finally:
         nano.RESERVA_NAS_JANELAS = True
 

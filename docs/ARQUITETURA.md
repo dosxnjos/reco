@@ -395,7 +395,7 @@ e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
   - ligada: o Whisper `large-v3-turbo` ouve só aquele trecho, sem contexto, carregado na hora e solto no fim do
     lote ou da gravação (`nano.soltar`); o log conta o que ele devolveu, sem o texto;
     Saiu porque, nos 14 trechos da régua, o Whisper não recuperou frase da conversa e trouxe enchimento e islandês;
-  - desligada (o padrão): o trecho sai marcado como não transcrito (vazio ou erro só com `MARCA_MIN_FIRMES` quadros de voz
+  - desligada (o padrão): o trecho sai marcado como não transcrito (vazio só com `MARCA_MIN_FIRMES` quadros de voz
     firme, para um «sim» solto não virar marca).
   - Vazio com menos de `vad.MIN_FIRMES` quadros firmes não vai a lugar nenhum: nas janelas de sobra de eco o
     Whisper escreve islandês (gravação de 18/08).
@@ -410,10 +410,11 @@ e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
 - **`--transcribe` (linha de comando) segue o Whisper** mesmo com o Nano escolhido: automações contam com o texto dele.
 - **«Modo de baixo uso»** (`baixo_uso`, desmarcado): o Nano usa `nano.NUCLEOS_BAIXO_USO` núcleos; no Whisper não
   muda nada. Baixar a prioridade do processo saiu em 01/01: com o processador cheio atrasava a captura em até 7 s.
-- **Laço do Nano:** além do `_degenerado`, `nano.repete` (oração de 3+ palavras 3 vezes seguidas), escrita depois de
+- **Laço do Nano:** além do `_degenerado`, `nano.repete` (oração de 4+ palavras 3 vezes seguidas), escrita depois de
   ver o caso de 10/08; nos 284 pedaços da régua só pegava laços. Com 3 palavras não conta:
   é fala comum, e a marca apaga o trecho inteiro.
-- **Erro do Nano num trecho** vai ao Whisper mesmo com a reserva desligada.
+- **Erro do Nano num trecho** vai ao Whisper mesmo com a reserva desligada (com menos de `vad.MIN_FIRMES` quadros de
+  voz, nada). Se o Whisper também não abrir, a transcrição falha: assim o áudio não é excluído.
 - Provas: `tools/test_nano.py` (sem modelo) e `tools/comparar_nano.py` (mesmo texto que o `onnx-asr`).
 
 ## Config e persistência
