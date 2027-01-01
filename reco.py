@@ -123,7 +123,7 @@ _CFG_DEFAULTS: dict = {
     # roadmap/2026-07-29-transcricao-precisa-rapida-e-aec.md § 1.2.
     "model":       "large-v3-turbo",
     "transcritor": "whisper",  # "whisper" | "nano" (Cohere Nano; a reserva em nano.RESERVA_NAS_JANELAS)
-    "baixo_uso":   False,     # «Modo de baixo uso»: a transcrição cede a vez (nano.em_lote)
+    "baixo_uso":   False,     # «Modo de baixo uso»: o Cohere Nano usa menos núcleos (nano.py)
     "device":      "AUTO",    # OpenVINO device pref: AUTO | NPU | GPU | CPU
     "diarize":     True,      # channel-based diarization (mic = "Eu", system = others)
     "aec":         True,      # cancel PC-audio echo bleeding into the mic
@@ -1942,7 +1942,7 @@ class OVTranscriber:
         with self._lock:
             size, devpref = self._size, self._devpref
         device = resolve_device(devpref)
-        if size == nano.MODELO:               # Cohere Nano, com o Whisper de reserva (0.3.5)
+        if size == nano.MODELO:               # Cohere Nano (0.3.5)
             return nano.abrir(self, device, progress_cb, _user_data_dir(), tf)
         self.nano = None
         key = (size, device)
@@ -2210,7 +2210,7 @@ class OVTranscriber:
                    progress_cb=None, done_cb=None):
         self._cancel.clear()
 
-        @nano.em_lote(self)      # «Modo de baixo uso»: o processo cede a vez enquanto transcreve
+        @nano.em_lote(self)      # ao fim do lote, solta o Whisper de reserva do Nano
         def run():
             try:
                 pipe = self._pipeline(progress_cb)

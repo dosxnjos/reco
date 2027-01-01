@@ -314,8 +314,7 @@ def drenar_cauda(r, guarda, sr=48000):
 
 
 def priorizar_captura():
-    """O thread que lê o microfone passa na frente dos outros (THREAD_PRIORITY_HIGHEST). Com o processo abaixo
-    do normal (transcrição em lote com o Cohere Nano, `nano.em_lote`), ele continua como um thread normal."""
+    """O thread que lê o microfone passa na frente dos outros (THREAD_PRIORITY_HIGHEST)."""
     try:
         import ctypes
         k = ctypes.windll.kernel32

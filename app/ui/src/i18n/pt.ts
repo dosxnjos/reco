@@ -162,7 +162,7 @@ export const pt = {
   "o.modelo": "Modelo",
   "o.modelo-ajuda": "O Cohere Nano baixa 490 MB na primeira vez e usa o processador. O trecho que ele não entender aparece marcado como não transcrito.",
   "o.baixo-uso": "Modo de baixo uso",
-  "o.baixo-uso-ajuda": "O Cohere Nano usa menos núcleos do processador; a transcrição pode demorar mais.",
+  "o.baixo-uso-ajuda": "Só vale para o Cohere Nano: usa menos núcleos do processador e pode demorar mais.",
   "o.ao-vivo": "Texto ao vivo durante a gravação",
   "o.ao-vivo-ajuda": "Rascunho na tela; a versão final sai ao parar.",
   "o.idioma": "Idioma",

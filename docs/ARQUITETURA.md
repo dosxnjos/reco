@@ -411,7 +411,9 @@ e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
 - **«Modo de baixo uso»** (`baixo_uso`, desmarcado): o Nano usa `nano.NUCLEOS_BAIXO_USO` núcleos; no Whisper não
   muda nada. Baixar a prioridade do processo saiu em 01/01: com o processador cheio atrasava a captura em até 7 s.
 - **Laço do Nano:** além do `_degenerado`, `nano.repete` (oração de 3+ palavras 3 vezes seguidas), escrita depois de
-  ver o caso de 10/08; nos 284 pedaços da régua só pegava laços.
+  ver o caso de 10/08; nos 284 pedaços da régua só pegava laços. Com 3 palavras não conta:
+  é fala comum, e a marca apaga o trecho inteiro.
+- **Erro do Nano num trecho** vai ao Whisper mesmo com a reserva desligada.
 - Provas: `tools/test_nano.py` (sem modelo) e `tools/comparar_nano.py` (mesmo texto que o `onnx-asr`).
 
 ## Config e persistência

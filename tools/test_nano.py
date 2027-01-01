@@ -290,12 +290,23 @@ def repeticao() -> None:
     laco = "eu quero fazer " + "se você está entendendo, " * 3
     checa(nano.repete(laco), "oração repetida 3 vezes é laço")
     for fala in ("Não, não vale, não vale, não vale, não vale.", "Doido pra te comer, meu Deus. Doido pra te comer, meu Deus.",
-                 "Sim.", "", "um dois três quatro um dois três quatro"):
+                 "Sim.", "", "um dois três quatro um dois três quatro",
+                 "Pode deixar comigo, pode deixar comigo, pode deixar comigo.", "Eu não sei, eu não sei, eu não sei."):
         checa(not nano.repete(fala), f"fala de verdade não é laço: {fala!r}")
     w = Whisper()
     n = pronto(Runtime(laco), w)
     falas, _ = ouvir(n, VOZ)
     checa(n.contas["reservas"] == 1, "a repetição vai pelo caminho do laço", str(falas))
+    try:
+        nano.RESERVA_NAS_JANELAS = False
+        n = pronto(Runtime(laco), Whisper())
+        falas, _ = ouvir(n, VOZ)
+        checa(falas is None and n.contas["reservas"] == 0, "no padrão, a repetição sai marcada", str(falas))
+        n = pronto(Runtime(RuntimeError("quebrou")), Whisper())
+        falas, _ = ouvir(n, VOZ)
+        checa(falas == [(0.0, "o whisper ouviu")], "no padrão, erro do Nano ainda vai ao Whisper", str(falas))
+    finally:
+        nano.RESERVA_NAS_JANELAS = True
 
 
 def ao_vivo() -> None:
@@ -316,9 +327,9 @@ def duas_formas() -> None:
     """A mesma janela com e sem o Whisper; a forma «marca» tem de sair igual da derivada do registro."""
     voz_longa, voz_curta = [(0, 2)], [(0, 0.5)]                 # ~62 e ~16 quadros firmes: fala e um «sim»
     casos = [("vazio com fala", "", voz_longa), ("vazio com um «sim»", "", voz_curta),
-             ("laço com voz curta", LACO, voz_curta), ("erro com fala", RuntimeError("x"), voz_longa),
+             ("laço com voz curta", LACO, voz_curta),
              ("vazio sem Silero", "", None), ("vazio em ruído", "", RUIDO)]
-    esperado_marca = [True, False, True, True, True, False]
+    esperado_marca = [True, False, True, True, False]
     try:
         for (nome, texto, voz), marca in zip(casos, esperado_marca, strict=True):
             notas = []

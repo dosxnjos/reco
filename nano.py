@@ -1,12 +1,12 @@
-"""Cohere Transcribe 2.0 Nano no lugar do Whisper, com o Whisper turbo de reserva (0.3.5).
+"""Cohere Transcribe 2.0 Nano no lugar do Whisper (0.3.5).
 
 Fora do `reco.py` porque ele não cresce (trava `tools/tamanho.json`).
 
 O Nano recebe a **mesma janela** que o Whisper receberia (`vad.ouvir`, no microfone já sem eco): janelas,
 horários e separação de quem fala não mudam. O trecho que ele não entende (vazio com voz firme, erro ou laço) segue
-uma das duas formas, escolhida em `RESERVA_NAS_JANELAS`: o Whisper turbo ouve só aquele trecho (carregado nessa
-hora, solto no fim da gravação) ou o trecho sai marcado como não transcrito. Nas duas, o Whisper ouve tudo quando
-o Nano não abre.
+uma das duas formas, escolhida em `RESERVA_NAS_JANELAS` (desligada): o trecho sai marcado como não transcrito, ou o
+Whisper turbo ouve só aquele trecho (carregado nessa hora, solto no fim da gravação). Nas duas, o Whisper ouve o
+trecho em que o Nano deu erro, e tudo quando o Nano não abre.
 
 O modelo é a exportação ONNX int8 do Nano (istupakov, sobre o CohereLabs/cohere-transcribe-2.0-nano, Apache 2.0),
 com revisão fixada e conferida por SHA256: só dados, nenhum código. Baixa na primeira vez (~490 MB); não vai no
@@ -256,11 +256,12 @@ def abrir(tr, device: str, progresso, dados: Path, tf):
 
 
 def repete(texto: str) -> bool:
-    """A mesma oração de 3 palavras ou mais, 3 vezes seguidas: o Nano faz isso em sobra de eco, num texto longo o
-    bastante para passar pelo `_degenerado` (gravação de 10/08, parágrafo inteiro inventado)."""
+    """A mesma oração de 4 palavras ou mais, 3 vezes seguidas: o Nano faz isso em sobra de eco, num texto longo o
+    bastante para passar pelo `_degenerado` (gravação de 10/08, parágrafo inteiro inventado). Com 3 palavras é
+    fala comum («eu não sei, eu não sei, eu não sei») e marcar apagaria o trecho inteiro."""
     w = re.findall(r"\w+", texto.lower())
     return any(w[i:i + n] == w[i + n:i + 2 * n] == w[i + 2 * n:i + 3 * n]
-               for n in range(3, len(w) // 3 + 1) for i in range(len(w) - 3 * n + 1))
+               for n in range(4, len(w) // 3 + 1) for i in range(len(w) - 3 * n + 1))
 
 
 def _motivo(tr, texto: str | None, lingua: str) -> str | None:
@@ -389,7 +390,9 @@ class Nano:
         if nota["motivo"] == "vazio" and p is not None and nota["firmes"] < vad.MIN_FIRMES:
             return [], []   # sobra de eco ou estalo: aí o Whisper só inventa (islandês na gravação de 18/08)
         nota["marca"] = vira_marca(nota["motivo"], p)
-        if not RESERVA_NAS_JANELAS:
+        # erro não é trecho difícil, é o Nano quebrado (falta de memória, por exemplo): o Whisper ouve, para não
+        # entregar um texto só de marcas como se fosse a transcrição
+        if not RESERVA_NAS_JANELAS and nota["motivo"] != "erro":
             return (None, None) if nota["marca"] else ([], [])
         falas, contexto = self._pela_reserva(tr, cfg, pedaco)
         nota["reserva"], nota["contexto"] = classificar(falas, contexto, cfg), contexto

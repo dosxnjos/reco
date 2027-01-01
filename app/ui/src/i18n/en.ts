@@ -157,7 +157,7 @@ export const en: Record<Chave, string> = {
   "o.modelo": "Model",
   "o.modelo-ajuda": "Cohere Nano downloads 490 MB the first time and runs on the CPU. A part it can't make out is marked as not transcribed.",
   "o.baixo-uso": "Low usage mode",
-  "o.baixo-uso-ajuda": "Cohere Nano uses fewer processor cores; transcription may take longer.",
+  "o.baixo-uso-ajuda": "Cohere Nano only: uses fewer processor cores and may take longer.",
   "o.ao-vivo": "Live text while recording",
   "o.ao-vivo-ajuda": "Draft on screen; the final version comes when you stop.",
   "o.idioma": "Language",

@@ -7,9 +7,9 @@ data: 2026-12-31
 **Causa:** a prioridade é do processo, e o motor que transcreve é o mesmo que grava. A classe abaixo do normal
 desce junto os threads que leem o microfone e o sistema.
 
-**Conserto:** `captura.ler_canal` sobe o próprio thread (`priorizar_captura`); dentro do processo abaixo do
-normal ele fica como um thread normal. A prioridade do processo só muda durante a transcrição em lote
-(`nano.em_lote`) e volta ao fim.
+**Conserto (01/01/2027):** o processo não muda mais de prioridade. Medido com o processador cheio, «abaixo do
+normal» atrasou um thread com a prioridade da captura em até 7 s (o buffer aguenta ~1 s), porque o thread alto
+espera o GIL de quem está sem processador; e 3 min de áudio foram de 38 s para 4 a 5 min. O «Modo de baixo uso» só
+reduz os núcleos do Cohere Nano.
 
-**Não desfazer:** quem mexer na prioridade mantém o thread de captura acima. A prova sem som
-(`tools/test_nano.py`) confere que a prioridade volta; **não** prova gravação sob carga.
+**Não desfazer:** não baixar a prioridade do processo que grava. A prova sem som não mede gravação sob carga.

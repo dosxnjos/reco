@@ -166,7 +166,7 @@ export const pl: Record<Chave, string> = {
   "o.modelo": "Model",
   "o.modelo-ajuda": "Cohere Nano pobiera 490 MB za pierwszym razem i działa na procesorze. Niezrozumiały fragment jest oznaczany jako nieprzepisany.",
   "o.baixo-uso": "Tryb małego zużycia",
-  "o.baixo-uso-ajuda": "Cohere Nano używa mniej rdzeni procesora; transkrypcja może trwać dłużej.",
+  "o.baixo-uso-ajuda": "Dotyczy tylko Cohere Nano: używa mniej rdzeni procesora i może trwać dłużej.",
   "o.ao-vivo": "Tekst na żywo podczas nagrywania",
   "o.ao-vivo-ajuda": "Szkic na ekranie; ostateczna wersja powstaje po zatrzymaniu.",
   "o.idioma": "Język",
