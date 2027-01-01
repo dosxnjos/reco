@@ -30,7 +30,7 @@ if ($IsMacOS) {
     pip install mlx-whisper --quiet
 } else {
     Write-Host "Installing OpenVINO GenAI (NPU / iGPU / CPU)..." -ForegroundColor Yellow
-    pip install openvino openvino-genai openvino-tokenizers onnxruntime==1.27.0 --quiet
+    pip install openvino openvino-genai openvino-tokenizers onnxruntime==1.32.0 --quiet
 }
 if ($LASTEXITCODE -eq 0) { Write-Host "  transcription backend: OK" -ForegroundColor Green }
 else { Write-Host "  backend not installed (transcription disabled until installed)." -ForegroundColor Yellow }

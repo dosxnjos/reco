@@ -402,9 +402,10 @@ e quem fala não mudam; acima de 35 s a janela é partida no ponto mais quieto.
   - Pedaço perdido no meio de uma janela partida ganha a marca no horário dele, não some.
 - **Modelo:** ONNX int8 com revisão e SHA256 fixados, baixado na 1ª vez para `models/cohere-transcribe-2-nano-int8`
   (~490 MB). Só o filtro de áudio (`assets/nano/mel128.npz`) vai no instalador.
-- **Onde roda:** no processador, pelo `onnxruntime` (fixo em 1.27.0); «Processar em» só vale para o Whisper. Pelo
-  OpenVINO, que já ia no app, 36 de 284 trechos saíam diferentes do `onnx-asr` (o `onnxruntime` igualou 17 deles) e a
-  memória ia a ~5,7 GB contra ~1 GB; na placa Intel o modelo não abre.
+- **Onde roda:** no processador, pelo `onnxruntime` (fixo em 1.32.0); «Processar em» só vale para o Whisper. Com a 1.32.0
+  os 284 trechos da régua saem iguais aos do `onnx-asr`; com a 1.27.0, 31 saíam diferentes, e pelo OpenVINO, que já ia
+  no app, 36 (e a memória ia a ~5,7 GB contra ~1 GB; na placa Intel o modelo não abre). **Trocar a versão muda o texto:
+  rode `tools/comparar_nano.py` antes.**
 - **`--transcribe` (linha de comando) segue o Whisper** mesmo com o Nano escolhido: automações contam com o texto dele.
 - **«Modo de baixo uso»** (`baixo_uso`, desmarcado): na transcrição em lote, prioridade abaixo do normal; no
   Nano, também `nano.NUCLEOS_BAIXO_USO` núcleos.
